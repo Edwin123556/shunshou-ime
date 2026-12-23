@@ -7,10 +7,10 @@ SetCompressor /SOLID lzma
 SetCompressorDictSize 64
 SilentInstall silent
 Icon "../assets/app.ico"
-VIProductVersion "0.3.2.0"
+VIProductVersion "0.4.1.0"
 VIAddVersionKey "ProductName" "順手注音 試打版"
 VIAddVersionKey "FileDescription" "順手注音 試打版（免安裝）"
-VIAddVersionKey "FileVersion" "0.3.2"
+VIAddVersionKey "FileVersion" "0.4.1"
 VIAddVersionKey "LegalCopyright" "MIT License"
 Section
   InitPluginsDir

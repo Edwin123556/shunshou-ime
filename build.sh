@@ -9,5 +9,6 @@ if [ $W != tip ] && [ $W != hosts ]; then
 fi
 if [ $W != server ] && [ $W != hosts ]; then for a in x86_64:x64 i686:x86; do X=${a%%:*}-w64-mingw32; D=${a##*:}; $X-windres -c 65001 tip/tip.rc -o out/obj/tip.$D.res.o
   $X-g++ $CF -fno-exceptions -fno-rtti -shared -static -s -o out/$D/ShunShouTip.dll tip/tip.cpp out/obj/tip.$D.res.o tip/tip.def -lole32 -loleaut32 -luuid -ladvapi32 -lgdi32 -luser32 -Wl,--enable-stdcall-fixup; done; fi
-if [ $W = hosts ] || [ $W = all ]; then for a in x86_64:x64 i686:x86; do X=${a%%:*}-w64-mingw32; D=${a##*:}; [ out/$D/tsf_host.exe -nt tests/tsf_host.cpp ] || $X-g++ -std=c++17 -O1 -municode -static -s -o out/$D/tsf_host.exe tests/tsf_host.cpp -lole32 -loleaut32 -luuid -lgdi32 -luser32 -ladvapi32; done; fi
+if [ $W = hosts ] || [ $W = all ]; then for a in x86_64:x64 i686:x86; do X=${a%%:*}-w64-mingw32; D=${a##*:}; [ out/$D/tsf_host.exe -nt tests/tsf_host.cpp ] || $X-g++ -std=c++17 -O1 -municode -static -s -o out/$D/tsf_host.exe tests/tsf_host.cpp -lole32 -loleaut32 -luuid -lgdi32 -luser32 -ladvapi32; done
+  [ out/x64/en_host.exe -nt tests/en_host.cpp ] || x86_64-w64-mingw32-g++ -std=c++17 -O1 -municode -static -s -o out/x64/en_host.exe tests/en_host.cpp -lgdi32 -luser32; fi
 ls -la out/*.exe out/x*/*.dll 2>/dev/null | awk '{print $5,$9}'

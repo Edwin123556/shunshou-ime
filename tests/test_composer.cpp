@@ -26,7 +26,7 @@ struct Rig {
 };
 int main(int argc, char** argv) {
   Model m; std::string err; if (!m.open(argv[1], &err)) { puts(err.c_str()); return 1; }
-  UserModel um(m); Settings cfg; cfg.msPunct = false; cfg.autoPunct = false;
+  UserModel um(m); Settings cfg; cfg.msPunct = false; cfg.autoPunct = false; cfg.ghostLocal = cfg.aiGhost = true;
   { Rig r(m, &um, &cfg);                      // 基本：全注音
     r.zy(u"ㄐㄧㄣ ㄊㄧㄢ ㄊㄧㄢ ㄑㄧˋㄏㄣˇㄏㄠˇ"); CHECK(r.pre() == "今天天氣很好", "%s", r.pre().c_str());
     r.key(VK_RETURN_); CHECK(r.take() == "今天天氣很好", "commit"); CHECK(!r.s.composing(), "empty"); }
@@ -105,6 +105,20 @@ int main(int argc, char** argv) {
     std::string g7 = say({u"ㄎㄜˇㄅㄨˋㄎㄜˇㄧˇㄅㄤ ㄨㄛˇㄎㄢˋㄧˊㄒㄧㄚˋ", u"ㄒㄧㄝˋㄒㄧㄝˋ"}); CHECK(g7 == "可不可以幫我看一下？謝謝。", "%s", g7.c_str());
     std::string g8 = say({u"ㄖㄨˊㄍㄨㄛˇㄧㄡˇㄕㄣˊㄇㄜ˙ㄒㄩ ㄧㄠˋ", u"ㄗㄞˋㄍㄣ ㄨㄛˇㄕㄨㄛ "}); CHECK(g8 == "如果有什麼需要，再跟我說。", "%s", g8.c_str());
     { r.zy(u"ㄨㄛˇㄇㄣ˙ㄩㄝ ㄌㄧㄤˇㄉㄧㄢˇ"); r.key(VK_DOWN_); for (auto& c : r.s.view().cands) CHECK(c.size() <= 2, "拆字候選 %s", U(c).c_str()); r.key(VK_ESC_); r.key(VK_ESC_); }
+    { r.zy(u"ㄋㄧˇㄧㄠˋㄅㄨˋㄧㄠˋㄧˋㄑㄧˇㄌㄞˊ"); sp(); CHECK(r.pre() == "你要不要一起來？", "%s", r.pre().c_str()); r.key(VK_DOWN_); auto& cs = r.s.view().cands; CHECK(!cs.empty() && cs[0] == u"，", "↓ 第一個就是逗號"); r.key('1', '1'); CHECK(r.pre() == "你要不要一起來，", "換標點 %s", r.pre().c_str()); r.key(VK_ESC_); }
+    { // 組字中夾英文：只換英文，中文和自動改好的字都不動
+      auto en = [&](const char* t) { std::u16string o; r.s.toggleMode(&o); for (const char* p = t; *p; p++) { KeyInput k; k.vk = *p >= 'a' && *p <= 'z' ? *p - 32 : *p == ' ' ? 32 : *p; k.ch = char16_t(*p); r.s.onKey(k, &r.out); } r.s.toggleMode(&o); };
+      auto z = [&] { KeyInput k; k.vk = 'Z'; k.ch = 'z'; k.ctrl = true; r.s.onKey(k, &r.out); };
+      r.zy(u"ㄨㄛˇㄇㄣ˙"); en("need to discussed"); r.zy(u"ㄓㄜˋㄐㄧㄢˋㄕˋ"); CHECK(r.pre() == "我們need to discussed這件事", "%s", r.pre().c_str());
+      Session::EnParts was, bad; CHECK(r.s.englishParts(&was) && toUtf8(was.han) == "我們這件事" && was.seg.size() == 6 && toUtf8(was.seg[2]) == "need to discussed", "切段 %d", int(was.seg.size()));
+      CHECK(!r.s.applyEnglish(was, u"我們 need to discuss 那件事"), "中文被改 → 拒絕"); CHECK(!r.s.applyEnglish(was, u"我們 need to discuss 這件"), "中文變少 → 拒絕"); bad = was; bad.seg[2] = u"need"; CHECK(!r.s.applyEnglish(bad, u"我們 need to discuss 這件事"), "內容變了 → 拒絕");
+      CHECK(!r.s.applyEnglish(was, r.s.fullText()), "沒有變化"); CHECK(r.pre() == "我們need to discussed這件事", "拒絕後不變 %s", r.pre().c_str());
+      CHECK(r.s.applyEnglish(was, u"我們 need to discuss 這件事"), "套用"); CHECK(r.pre() == "我們 need to discuss 這件事", "%s", r.pre().c_str());
+      z(); CHECK(r.pre() == "我們need to discussed這件事", "Ctrl+Z 還原 %s", r.pre().c_str()); z(); CHECK(r.pre() == "我們need to discussed這件事", "再按沒事 %s", r.pre().c_str());
+      CHECK(r.s.applyEnglish(was, u"我們 need to discuss 這件事"), "再套用"); r.zy(u"ㄅㄚ˙"); CHECK(r.pre() == "我們 need to discuss 這件事吧", "接著打 %s", r.pre().c_str()); r.key(VK_BACK_); CHECK(r.pre() == "我們 need to discuss 這件事", "刪一字 %s", r.pre().c_str()); r.key(VK_RETURN_); CHECK(r.take() == "我們 need to discuss 這件事", "送出");
+{ cfg.autoPunct = true; r.zy(u"ㄨㄛˇㄇㄣ˙"); en("need to discussed"); r.zy(u"ㄓㄜˋㄐㄧㄢˋㄕˋ"); r.key(VK_SPACE_); std::string p = r.pre(); CHECK(p == "我們need to discussed這件事，", "自動補標點 %s", p.c_str()); CHECK(r.s.englishParts(&was) && toUtf8(was.han) == "我們這件事，", "標點算分界 %s", toUtf8(was.han).c_str());
+        CHECK(r.s.applyEnglish(was, u"我們 need to discuss 這件事,"), "全形逗號被改成半形也能用"); CHECK(r.pre() == "我們 need to discuss 這件事,", "%s", r.pre().c_str()); z(); CHECK(r.pre() == p, "還原 %s", r.pre().c_str()); CHECK(r.s.applyEnglish(was, u"我們 need to discuss 這件事，"), "標點不變"); CHECK(r.pre() == "我們 need to discuss 這件事，", "%s", r.pre().c_str()); r.key(VK_RETURN_); CHECK(r.take() == "我們 need to discuss 這件事。", "送出時句尾照樣變句號"); cfg.autoPunct = false; }
+      r.zy(u"ㄨㄛˇ"); en("has a pen, ok"); CHECK(r.s.englishParts(&was) && was.han.size() == 1 && was.seg.size() == 2 && was.seg[0].empty(), "句首中文"); CHECK(r.s.applyEnglish(was, u"我 have a pen, OK"), "套用到句尾"); r.key(VK_RETURN_); CHECK(r.take() == "我 have a pen, OK", "送出"); }
     std::string g5 = say({u"ㄨㄛˇㄅㄨˋㄓ ㄉㄠˋㄕㄣˊㄇㄜ˙ㄕˊㄏㄡˋ"}); CHECK(g5 == "我不知道什麼時候。", "%s", g5.c_str());
     { r.zy(u"ㄨㄟˋㄕㄣˊㄇㄜ˙ㄨㄛˇㄉㄚˇㄨㄢˊㄗˋ"); sp(); r.zy(u"ㄊㄚ ㄏㄞˊㄏㄨㄟˋㄅㄧㄢˋ"); sp(); AiRequest q; CHECK(r.s.makeAiRequest(&q), "AI"); std::u16string c = q.text; size_t i = c.find(u'？'); CHECK(i != std::u16string::npos, "暫定 %s", U(c).c_str()); if (i != std::u16string::npos) c[i] = u'，'; c.back() = u'？'; CHECK(r.s.applyAi(q, c, u"謝", false), "AI 換標點"); CHECK(r.s.applyAi(q, c, u"謝謝", true), "串流第二次仍要對得上"); CHECK(U(r.s.view().preedit) == U(c), "AI 決定標點 %s", r.pre().c_str()); r.key(VK_RETURN_); CHECK(r.take() == U(c), "送出保留問號"); }
     { // AI 多放、漏放標點，或想改使用者自己打的標點：字照改，標點位置照使用者的

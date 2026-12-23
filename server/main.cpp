@@ -11,9 +11,12 @@ static void tray(DWORD op) {
   NOTIFYICONDATAW n{}; n.cbSize = sizeof n; n.hWnd = g.main; n.uID = 1; n.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP; n.uCallbackMessage = WM_APP_TRAY; n.hIcon = LoadIconW(g.inst, MAKEINTRESOURCEW(IDI_APP));
   std::wstring t = L"順手注音 " APP_VERSION L"\n" + aiStatus(); wcsncpy(n.szTip, t.c_str(), 127); Shell_NotifyIconW(op, &n);
 }
+static void notice(const wchar_t* title, const wchar_t* text) { NOTIFYICONDATAW n{}; n.cbSize = sizeof n; n.hWnd = g.main; n.uID = 1; n.uFlags = NIF_INFO; n.dwInfoFlags = NIIF_INFO; wcsncpy(n.szInfoTitle, title, 63); wcsncpy(n.szInfo, text, 255); Shell_NotifyIconW(NIM_MODIFY, &n); }
 static void menu() {
-  HMENU m = CreatePopupMenu(); bool ai, learn, ghost; { std::lock_guard<std::recursive_mutex> l(g.mx); ai = g.cfg.engine != ENG_OFF; learn = g.cfg.s.learn; ghost = g.cfg.s.aiGhost || g.cfg.s.ghostLocal; }
-  AppendMenuW(m, MF_STRING, IDM_SETTINGS, L"設定…"); AppendMenuW(m, MF_STRING, IDM_TRYOUT, L"試打視窗"); AppendMenuW(m, MF_SEPARATOR, 0, nullptr); AppendMenuW(m, MF_STRING | (ai ? MF_CHECKED : 0), IDM_AI, L"AI 校正"); AppendMenuW(m, MF_STRING | (ghost ? MF_CHECKED : 0), IDM_GHOST, L"灰字預測（按 Tab 接受）"); AppendMenuW(m, MF_STRING | (learn ? MF_CHECKED : 0), IDM_LEARN, L"記住我的用字"); AppendMenuW(m, MF_STRING, IDM_COPY, L"複製最近打的注音（回報錯字用）"); AppendMenuW(m, MF_SEPARATOR, 0, nullptr); AppendMenuW(m, MF_STRING, IDM_EXIT, L"結束（輸入法會暫停）");
+  HMENU m = CreatePopupMenu(); bool ai, learn, ghost; int ek; { std::lock_guard<std::recursive_mutex> l(g.mx); ai = g.cfg.engine != ENG_OFF; learn = g.cfg.s.learn; ghost = g.cfg.s.aiGhost || g.cfg.s.ghostLocal; ek = g.cfg.enKey & 3; }
+  AppendMenuW(m, MF_STRING, IDM_SETTINGS, L"設定…"); AppendMenuW(m, MF_STRING, IDM_TRYOUT, L"試打視窗"); AppendMenuW(m, MF_SEPARATOR, 0, nullptr); AppendMenuW(m, MF_STRING | (ai ? MF_CHECKED : 0), IDM_AI, L"AI 校正"); AppendMenuW(m, MF_STRING | (ghost ? MF_CHECKED : 0), IDM_GHOST, L"灰字預測（按 Tab 接受）"); AppendMenuW(m, MF_STRING | (learn ? MF_CHECKED : 0), IDM_LEARN, L"記住我的用字"); AppendMenuW(m, MF_STRING, IDM_COPY, L"複製最近打的注音（回報錯字用）"); AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+  if (ek < 3) { AppendMenuW(m, MF_STRING | MF_GRAYED, 0, (std::wstring(L"修英文：打完按 ") + EN_KEYS[ek]).c_str()); AppendMenuW(m, MF_SEPARATOR, 0, nullptr); }
+  AppendMenuW(m, MF_STRING, IDM_EXIT, L"結束（輸入法會暫停）");
   SetMenuDefaultItem(m, IDM_SETTINGS, FALSE); POINT p; GetCursorPos(&p); SetForegroundWindow(g.main); TrackPopupMenu(m, TPM_RIGHTBUTTON, p.x, p.y, 0, g.main, nullptr); PostMessageW(g.main, WM_NULL, 0, 0); DestroyMenu(m);
 }
 static void setPaused(DWORD v) { RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\ShunShou", L"Paused", REG_DWORD, &v, sizeof v); }
@@ -33,13 +36,17 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   switch (m) {
     case WM_APP_UI: uiUpdate(); { bool tip; { std::lock_guard<std::recursive_mutex> k(g.mx); tip = g.ui.modeTip != 0; } if (tip) SetTimer(h, T_TIP, 950, nullptr); } return 0;
     case WM_APP_WAIT: SetTimer(h, T_WAIT, 70, nullptr); return 0;
+    case WM_HOTKEY: enHotkey(int(w)); return 0;
+    case WM_APP_EN: enMessage(w, l); return 0;
+    case WM_RENDERFORMAT: enRender(UINT(w)); return 0;
+    case WM_RENDERALLFORMATS: enRenderAll(); return 0;
     case WM_APP_TRAY: if (LOWORD(l) == WM_RBUTTONUP || LOWORD(l) == WM_CONTEXTMENU) menu(); else if (LOWORD(l) == WM_LBUTTONDBLCLK) showSettings(nullptr); return 0;
-    case WM_TIMER: if (w == T_SAVE) { saveUser(false); saveUsage(); } else if (w == T_TIP) { KillTimer(h, T_TIP); { std::lock_guard<std::recursive_mutex> k(g.mx); g.ui.modeTip = 0; auto c = g.active.lock(); if (c) c->modeTip = 0; if (c) publish(c); } uiUpdate(); } else if (w == T_TRAY) tray(NIM_MODIFY); else if (w == T_WAIT) { KillTimer(h, T_WAIT); std::lock_guard<std::recursive_mutex> k(g.mx); auto c = g.active.lock(); if (c && c->uiWait) { if (!c->caretState) c->caretState = 2; publish(c); } } return 0;
+    case WM_TIMER: if (w == T_ENGLISH) enTick(); else if (w == T_SAVE) { saveUser(false); saveUsage(); } else if (w == T_TIP) { KillTimer(h, T_TIP); { std::lock_guard<std::recursive_mutex> k(g.mx); g.ui.modeTip = 0; auto c = g.active.lock(); if (c) c->modeTip = 0; if (c) publish(c); } uiUpdate(); } else if (w == T_TRAY) tray(NIM_MODIFY); else if (w == T_WAIT) { KillTimer(h, T_WAIT); std::lock_guard<std::recursive_mutex> k(g.mx); auto c = g.active.lock(); if (c && c->uiWait) { if (!c->caretState) c->caretState = 2; publish(c); } } return 0;
     case WM_COPYDATA: { auto* c = (COPYDATASTRUCT*)l; if (c->dwData == 0x5353) { int id = c->cbData >= 4 ? *(int*)c->lpData : 0; PostMessageW(h, WM_COMMAND, WPARAM(id), 0); return TRUE; } return FALSE; }
     case WM_COMMAND: command(LOWORD(w)); return 0;
     case WM_ENDSESSION: if (w) { saveUser(false); saveUsage(); } return 0;
     case WM_CLOSE: DestroyWindow(h); return 0;
-    case WM_DESTROY: tray(NIM_DELETE); PostQuitMessage(0); return 0;
+    case WM_DESTROY: enStop(); tray(NIM_DELETE); PostQuitMessage(0); return 0;
   }
   return DefWindowProcW(h, m, w, l);
 }
@@ -120,7 +127,7 @@ run:
   touchModel(); g.user.reset(new ss::UserModel(*g.model)); loadConfig(); loadUser();
   WNDCLASSW c{}; c.hInstance = inst; c.lpfnWndProc = proc; c.lpszClassName = L"ShunShouMain"; RegisterClassW(&c);
   g.main = CreateWindowExW(0, L"ShunShouMain", L"ShunShou", WS_OVERLAPPED, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr); if (!g.main) return 1;
-  gTaskbar = RegisterWindowMessageW(L"TaskbarCreated"); uiInit(); ipcStart(); aiStart(); tray(NIM_ADD);
+  gTaskbar = RegisterWindowMessageW(L"TaskbarCreated"); uiInit(); ipcStart(); aiStart(); tray(NIM_ADD); if (!enRegister()) notice(L"英文修正的快捷鍵被其他程式用掉了", L"請到「設定」換一個，例如 Ctrl + Alt + G。");
   SetTimer(g.main, T_SAVE, 60000, nullptr); SetTimer(g.main, T_TRAY, 5000, nullptr);
   if (id) PostMessageW(g.main, WM_COMMAND, WPARAM(id), 0);
   MSG m; while (GetMessageW(&m, nullptr, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); }

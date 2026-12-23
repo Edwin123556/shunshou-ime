@@ -1,7 +1,9 @@
 #include "app.h"
+#include "resource.h"
 #include <algorithm>
 #include <cstdio>
 #include <ctime>
+#include <set>
 
 struct Gate { std::deque<ULONGLONG> hist; ULONGLONG until = 0; int fails = 0; };   // 每分鐘次數與退避
 static Gate gate[3]; static ULONGLONG lastStart = 0, lastNet = 0; static int running = 0; static std::vector<std::thread> workers;
@@ -24,9 +26,10 @@ static bool usable(int k, bool force) {      // 呼叫者持鎖
   while (!q.hist.empty() && now - q.hist.front() > 60000) q.hist.pop_front();
   if (g.use.month != today(true)) { g.use.month = today(true); g.use.usd = 0; g.use.claudeCalls = 0; g.use.tokIn = g.use.tokOut = 0; }
   if (g.use.day != today(false)) { g.use.day = today(false); g.use.geminiCalls = 0; }
-  if (k == 0 && (g.use.usd >= c.capUsd || int(q.hist.size()) >= c.claudeMin)) return false;
-  if (k == 1 && (g.use.geminiCalls >= c.geminiDay || int(q.hist.size()) >= c.geminiMin)) return false;
-  (void)force; return true;
+  // 每分鐘次數是我們自己留的餘裕；使用者親自要求的（force）可以用到更接近上限
+  if (k == 0 && (g.use.usd >= c.capUsd || int(q.hist.size()) >= c.claudeMin + (force ? c.claudeMin / 6 : 0))) return false;
+  if (k == 1 && (g.use.geminiCalls >= c.geminiDay || int(q.hist.size()) >= c.geminiMin + (force ? 2 : 0))) return false;
+  return true;
 }
 static int choose(bool force) {
   switch (g.cfg.engine) { case ENG_AUTO: if (usable(0, force)) return 0; if (usable(1, force)) return 1; return -1; case ENG_CLAUDE: return usable(0, force) ? 0 : -1; case ENG_GEMINI: return usable(1, force) ? 1 : -1; case ENG_LOCAL: return usable(2, force) ? 2 : -1; }
@@ -124,4 +127,43 @@ std::string aiSpeedTest(const Config& c, std::atomic<bool>* cancel) {
     std::sort(a.begin(), a.end()); std::sort(b.begin(), b.end()); char z[200]; snprintf(z, sizeof z, "\n　首字 %.2f 秒，完成 %.2f 秒（%d 次中位數）\n", a[a.size() / 2], b[b.size() / 2], int(b.size())); for (auto& ch : sample) if (ch == '\n') ch = ' '; out += name + z + "　測試句回覆：" + sample + "\n";
   }
   return any ? out : "還沒有填入任何金鑰。";
+}
+
+// 英文拼字與文法：和中文校正共用金鑰、次數與花費限制
+bool aiReady(std::string* why) {
+  const Config& c = g.cfg; std::string w;
+  if (c.engine == ENG_OFF) w = "AI 目前是關閉的。請到「設定」選擇引擎，才能修英文";
+  else if (c.engine == ENG_LOCAL ? c.localUrl.empty() || c.localModel.empty() : c.engine == ENG_CLAUDE ? c.claudeKey.empty() : c.engine == ENG_GEMINI ? c.geminiKey.empty() : c.claudeKey.empty() && c.geminiKey.empty()) w = "要先在「設定」填入 AI 金鑰，才能修英文";
+  if (why) *why = w;
+  return w.empty();
+}
+static const ss::EnWords& dict() {              // 內嵌的英文字典
+  static ss::EnWords w; static std::once_flag f;
+  std::call_once(f, [] { HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(IDR_ENWORDS), MAKEINTRESOURCEW(10)); HGLOBAL h = r ? LoadResource(nullptr, r) : nullptr; if (h) w.open(LockResource(h), SizeofResource(nullptr, r)); });
+  return w;
+}
+static bool enCall(int k, const Target& t, const std::string& body, std::string* text, std::string* err) {
+  ss::AiStream st(t.kind); HttpResult h = httpPost(t.url, t.headers, body, pingChunk, &st, 20000);
+  std::lock_guard<std::recursive_mutex> l(g.mx); lastNet = GetTickCount64();
+  long in = st.usage.in ? st.usage.in : (h.status == 200 ? long(body.size() / 3) : 0), out = std::max(st.usage.out, long(st.text().size() / 3));
+  if (k == 0 && h.status == 200) { g.use.claudeCalls++; g.use.tokIn += in; g.use.tokOut += out; g.use.usd += in * g.cfg.priceIn / 1e6 + out * g.cfg.priceOut / 1e6; }
+  if (h.status != 200 || !st.error().empty() || !h.err.empty()) { *err = !st.error().empty() ? st.error() : h.status && h.status != 200 ? "HTTP " + std::to_string(h.status) + "：" + ss::aiErrorMessage(h.body) : "連不上 AI，請檢查網路後再試一次（" + h.err + "）"; return false; }
+  *text = st.text(); return true;
+}
+bool aiEnglish(const std::u16string& text, std::u16string* fixed, std::u16string* zh, std::vector<std::string>* odd, std::string* err) {
+  int k; Target t; const ss::EnText e = ss::enText(text, &dict()); std::string first, second;
+  auto book = [&] { gate[k].hist.push_back(GetTickCount64()); if (k == 1) g.use.geminiCalls++; };
+  { std::lock_guard<std::recursive_mutex> l(g.mx); if (!aiReady(err)) return false;
+    k = choose(true); if (k < 0) { *err = g.cfg.engine != ENG_GEMINI && g.cfg.engine != ENG_LOCAL && g.use.usd >= g.cfg.capUsd ? "AI 已到本月花費上限，可以到「設定」調整" : !g.lastErr.empty() ? "AI 暫時不能用：" + g.lastErr : "AI 忙線中，請過幾秒再試"; return false; }
+    book(); t = target(g.cfg, ss::AiKind(k)); }
+  if (!enCall(k, t, ss::enBody(t.kind, t.model, e), &first, err) || !ss::enParse(first, e, fixed, zh, err)) return false;
+  // 還留著字典裡沒有的字：指給它看，請它再看一次。它看過兩次仍保留的（名稱、術語），之後就不再為了它多問
+  static std::set<std::string> kept;                         // 由 g.mx 保護
+  auto left = [&](const std::u16string& s) { std::vector<std::string> v; for (auto& w : dict().odd(s)) if (std::find(e.odd.begin(), e.odd.end(), w) != e.odd.end()) v.push_back(w); return v; };
+  const std::vector<std::string> l1 = left(*fixed); bool ask = false;
+  if (!l1.empty()) { std::lock_guard<std::recursive_mutex> l(g.mx); ask = *fixed == text; for (auto& w : l1) ask = ask || !kept.count(w); ask = ask && !g.quit && usable(k, true); if (ask) book(); }
+  std::u16string f2, z2; std::string e2;
+  if (ask && enCall(k, t, ss::enAgain(t.kind, t.model, e, first, l1), &second, &e2) && ss::enParse(second + "\n" + first, e, &f2, &z2, &e2)) { *fixed = f2; *zh = z2; std::lock_guard<std::recursive_mutex> l(g.mx); for (auto& w : left(f2)) kept.insert(w); }
+  if (*fixed == text) for (auto& w : left(text)) if (w != "i" && w.compare(0, 2, "i'")) odd->push_back(w);
+  return true;
 }

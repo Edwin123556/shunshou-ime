@@ -19,7 +19,9 @@ static void paint(HWND h) {
   { Graphics gr(md); gr.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit); gr.SetSmoothingMode(SmoothingModeAntiAlias); gr.Clear(Color(255, 246, 247, 250));
     FontFamily fam(L"Microsoft JhengHei UI"); const FontFamily* ff = fam.IsAvailable() ? &fam : FontFamily::GenericSansSerif(); float fs = float(24 * k), ss_ = float(14 * k), m = float(22 * k);
     Font f(ff, fs, FontStyleRegular, UnitPixel), sf(ff, ss_, FontStyleRegular, UnitPixel), bf(ff, float(15 * k), FontStyleBold, UnitPixel); SolidBrush ink(Color(255, 30, 30, 34)), sub(Color(255, 96, 98, 108)), acc(Color(255, 92, 72, 190)), white(Color(255, 255, 255, 255)); const StringFormat* tf = StringFormat::GenericTypographic();
-    const wchar_t* L[] = {L"注音不必照順序打；按錯鍵會依整句自動修正（有底線，Ctrl+Z 還原）；也可以只打聲母（ㄅㄏㄧㄙ → 不好意思）", L"Tab 接受灰字並送出　→ 只接受下一個詞　Enter 送出　一句打完按空白會補標點　Shift 切換中／英　Esc 清除", L"↓ 選字　↑ 跳到最可疑的字　標點：Ctrl＋符號＝全形（，。？），Shift＋符號＝半形（> < ?），或先按 ` 再按符號"};
+    int ek; { std::lock_guard<std::recursive_mutex> l(g.mx); ek = g.cfg.enKey & 3; }
+    const std::wstring en = ek < 3 ? std::wstring(L"英文：打完按 ") + EN_KEYS[ek] + L"，先看改完的樣子，再按 Tab 採用、Esc 不要（中英夾雜、還沒送出時直接按 Tab）" : L"英文：中英夾雜、還沒送出時按 Tab，先看改完的樣子，再按 Tab 採用、Esc 不要";
+    const wchar_t* L[] = {L"注音不必照順序打；按錯鍵會依整句自動修正（有底線，Ctrl+Z 還原）；也可以只打聲母（ㄅㄏㄧㄙ → 不好意思）", L"一句打完按空白會補標點　Enter 送出　Shift 切換中／英　Esc 清除　↓ 選字　↑ 跳到最可疑的字", L"標點：Ctrl＋符號＝全形（，。？），Shift＋符號＝半形（> < ?），或先按 ` 再按符號", en.c_str()};
     float y = m; for (auto* s : L) { gr.DrawString(s, -1, &sf, PointF(m, y), tf, &sub); y += ss_ * 1.55f; } y += float(6 * k);
     float bx = m, by = y, bw = float(rc.right) - m * 2, bh = float(rc.bottom) - y - float(64 * k); gr.FillRectangle(&white, bx, by, bw, bh); Pen pen(Color(255, 206, 208, 216), 1); gr.DrawRectangle(&pen, bx, by, bw, bh);
     std::wstring pre, all; std::vector<uint8_t> at; int cr; { std::lock_guard<std::recursive_mutex> l(g.mx); const ss::View& v = gC->s->view(); pre = U2W(v.preedit); at = v.attr; cr = v.caret; }
@@ -56,6 +58,13 @@ static bool keyDown(HWND h, UINT vk) {
   if (!r.eaten && !ct && !al) { if (vk == VK_RETURN) gText += L'\n'; else if (vk == VK_BACK) { if (!gText.empty()) gText.pop_back(); } else if (k.ch >= 0x20) gText += wchar_t(k.ch); }
   if (gText.size() > 4000) gText.erase(0, gText.size() - 3000);
   InvalidateRect(h, nullptr, FALSE); return true;
+}
+// 英文修正：試打視窗的最後一行（沒有選取功能）
+HWND tryoutWindow() { return gWin; }
+std::wstring tryoutLine(RECT* at) { std::lock_guard<std::recursive_mutex> l(g.mx); if (gC && at) *at = gC->caret; const size_t p = gText.rfind(L'\n'); return p == std::wstring::npos ? gText : gText.substr(p + 1); }
+bool tryoutReplace(const std::wstring& was, const std::wstring& now) {
+  if (!gWin || tryoutLine(nullptr) != was) return false;
+  std::lock_guard<std::recursive_mutex> l(g.mx); gText.replace(gText.size() - was.size(), was.size(), now); InvalidateRect(gWin, nullptr, FALSE); return true;
 }
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   switch (m) {

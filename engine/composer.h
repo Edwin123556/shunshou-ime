@@ -11,14 +11,14 @@ namespace ss {
 struct Settings {
   Layout layout = LAYOUT_DACHEN;
   int perPage = 9;
-  bool ghostLocal = true;        // 本機灰字
+  bool ghostLocal = false;       // 本機灰字
   bool learn = true;
   bool jumpEnd = true;           // 選字後游標回句尾
   bool fuzzyTone = true, fuzzyEn = true, fuzzyZh = false;
   bool hintBar = true;           // 簡拼時自動列出其他候選
   bool fixTypos = true;          // 按錯鍵時依整句自動修正
   bool aiCorrect = true;         // 套用 AI 校正
-  bool aiGhost = true;           // 顯示 AI 續寫
+  bool aiGhost = false;          // 顯示 AI 續寫
   bool afterCommit = false;      // 送出後繼續預測下一句
   bool autoPunct = true;         // 一句打完按空白：自動補標點
   bool msPunct = true;           // 標點打法和微軟注音相同：Shift＝半形、Ctrl＝全形；false＝Shift 直接出全形
@@ -94,6 +94,10 @@ class Session {
   int fixes() const { int n = 0; for (auto& c : cells_) n += c.fixed; return n; }
   void refresh() { update(); }
   std::u16string fullText() const;                            // 整句轉換結果（含未完成音節）
+  // 組字中夾的英文：先記下當時的樣子；fixed 是整句改好的樣子，中文不可改，只換英文的部分
+  struct EnParts { std::u16string han; std::vector<std::u16string> seg; };
+  bool englishParts(EnParts* o) const { return englishParts(o, nullptr, true); }
+  bool applyEnglish(const EnParts& was, const std::u16string& fixed);
 
  private:
   struct Cell { int s, e; std::u16string t; int word; bool raw; bool fixed = false; };
@@ -101,6 +105,7 @@ class Session {
   void update();
   void refreshView();
   void buildCells();
+  bool englishParts(EnParts* o, std::vector<std::pair<int, int>>* at, bool marks) const;
   bool pendingAt(int k) const;                 // 鍵位置 k 前是否為未完成音節
   int cellEndingAt(int k) const;
   int cellStartingAt(int k) const;
@@ -128,6 +133,7 @@ class Session {
   const Model& m_; UserModel* u_; const Settings* cfg_;
   Decoder dec_, fix_;                          // 一般解碼；考慮按錯鍵的解碼
   bool noFix_ = false, settled_ = false;
+  std::vector<Key> enKeys_; std::vector<Pin> enPins_; uint64_t enRev_ = 0;      // 採用英文修正之前的樣子（Ctrl+Z）
   bool isTypo(int s, int e, char16_t c) const { return !Decoder::regular(keys_, s, e) || dec_.matchCost(keys_, s, e, c, true) >= 99.f; }
   int openRun() const;                         // 還在輸入的音節起點；沒有則為鍵數
   void tally(int* toned, int* loose, bool open) const;   // 有打聲調、沒打聲調的音節數

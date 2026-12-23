@@ -16,8 +16,8 @@
 #include "../engine/ai_text.h"
 #include "../engine/composer.h"
 
-#define APP_VERSION L"0.3.2"
-#define APP_VERSION_A "0.3.2"
+#define APP_VERSION L"0.4.1"
+#define APP_VERSION_A "0.4.1"
 
 inline std::u16string W2U(const std::wstring& w) { return std::u16string(reinterpret_cast<const char16_t*>(w.data()), w.size()); }
 inline std::wstring U2W(const std::u16string& u) { return std::wstring(reinterpret_cast<const wchar_t*>(u.data()), u.size()); }
@@ -38,6 +38,7 @@ struct Config {
   int geminiDay = 450, geminiMin = 12, claudeMin = 45;
   bool sendBefore = true;
   int fontPx = 18; int ghostStyle = 0;              // 0 行內 1 下方
+  int enKey = 0;                                    // 英文修正快捷鍵 0 Ctrl+Alt+E 1 Ctrl+Alt+G 2 Ctrl+Alt+F 3 不使用
   std::string blockApps = "keepass.exe;keepassxc.exe;1password.exe;bitwarden.exe";
 };
 struct Usage { std::string month, day; double usd = 0; long claudeCalls = 0, geminiCalls = 0, tokIn = 0, tokOut = 0; };
@@ -96,10 +97,24 @@ HttpResult httpPost(const std::string& url, const std::vector<std::string>& head
 HttpResult httpGet(const std::string& url, const std::vector<std::string>& headers, int timeoutMs);
 // ai.cpp
 void aiStart(); void aiStop(); void aiKick(); void aiReset();
+bool aiReady(std::string* why);                   // 有沒有引擎與金鑰可用；呼叫者需持有 g.mx
+bool aiEnglish(const std::u16string& text, std::u16string* fixed, std::u16string* zh, std::vector<std::string>* odd, std::string* err);   // odd＝沒有修改、但字典裡沒有的字。會等網路，別在介面執行緒呼叫
 std::string aiSpeedTest(const Config& c, std::atomic<bool>* cancel);
 std::wstring aiStatus();
 double aiMedian();
 // ui.cpp
 bool uiInit(); void uiUpdate(); void uiShutdown(); int uiScale(HWND h);
+struct EnView { std::wstring msg;                                                 // 一行訊息（查詢中、沒有錯、出錯）
+  std::u16string fixed, orig, zh; ss::EnDiff diff; bool ask = false, tab = true, enter = true; };      // ask＝預覽：等使用者決定；tab、enter＝這兩個鍵可用
+void uiEnglish(const EnView* v, const RECT& at);  // nullptr＝收起來
+bool uiEnglishHit(POINT p);                       // 滑鼠是不是在預覽上
+// english.cpp：英文修正（快捷鍵 → 預覽 → Tab 採用／Esc 不要）
+#define WM_APP_EN (WM_APP + 6)
+#define T_ENGLISH 5
+bool enRegister(); void enHotkey(int id); void enMessage(WPARAM w, LPARAM l); void enTick(); void enStop(); void enRender(UINT fmt); void enRenderAll();
+bool enComposing(const std::shared_ptr<Client>& c, const ss::KeyInput& k);      // 組字中按 Tab／Enter／Esc；回傳是否已處理。以下兩個呼叫者需持有 g.mx
+bool enActive(const std::shared_ptr<Client>& c);
+extern const wchar_t* EN_KEYS[4];
 // settings.cpp / tryout.cpp
 void showSettings(HWND parent); void showTryout(bool first); bool tryoutMessage(MSG* m);
+HWND tryoutWindow(); std::wstring tryoutLine(RECT* at); bool tryoutReplace(const std::wstring& was, const std::wstring& now);

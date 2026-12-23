@@ -3,12 +3,13 @@
 #include "resource.h"
 IDI_APP ICON "../assets/app.ico"
 1 24 "app.manifest"
+IDR_ENWORDS 10 "../data/enwords.bin"
 IDD_SET DIALOGEX 0, 0, 440, 312
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "順手注音 設定"
 FONT 9, "Microsoft JhengHei UI"
 BEGIN
-  GROUPBOX "AI 檢查與灰字預測", -1, 8, 4, 424, 150
+  GROUPBOX "AI 校正、英文修正、灰字預測", -1, 8, 4, 424, 150
   LTEXT "引擎", -1, 16, 18, 50, 10
   COMBOBOX IDC_ENGINE, 70, 16, 160, 120, CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL
   LTEXT "停頓多久才問", -1, 242, 18, 52, 10
@@ -19,6 +20,8 @@ BEGIN
   EDITTEXT IDC_CAP, 296, 33, 40, 13, ES_AUTOHSCROLL
   LTEXT "Gemini 金鑰", -1, 16, 51, 52, 10
   EDITTEXT IDC_GKEY, 70, 49, 160, 13, ES_AUTOHSCROLL | ES_PASSWORD
+  LTEXT "修英文快捷鍵", -1, 242, 51, 52, 10
+  COMBOBOX IDC_ENKEY, 296, 49, 128, 80, CBS_DROPDOWNLIST | WS_TABSTOP
   LTEXT "本機模型網址", -1, 16, 67, 52, 10
   EDITTEXT IDC_LURL, 70, 65, 160, 13, ES_AUTOHSCROLL
   LTEXT "模型名稱", -1, 242, 67, 52, 10
@@ -55,8 +58,8 @@ BEGIN
   PUSHBUTTON "取消", IDCANCEL, 378, 292, 54, 16
 END
 1 VERSIONINFO
-FILEVERSION 0,3,2,0
-PRODUCTVERSION 0,3,2,0
+FILEVERSION 0,4,1,0
+PRODUCTVERSION 0,4,1,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -64,8 +67,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "順手注音輸入法"
       VALUE "ProductName", "順手注音"
-      VALUE "FileVersion", "0.3.2"
-      VALUE "ProductVersion", "0.3.2"
+      VALUE "FileVersion", "0.4.1"
+      VALUE "ProductVersion", "0.4.1"
       VALUE "OriginalFilename", "ShunShou.exe"
     END
   END

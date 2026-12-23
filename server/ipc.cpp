@@ -60,6 +60,7 @@ static void logRecent(const std::shared_ptr<Client>& c) { std::string s = c->s->
 Reply clientKey(const std::shared_ptr<Client>& c, const ss::KeyInput& k) {
   Reply r; std::lock_guard<std::recursive_mutex> l(g.mx);
   g.active = c; c->focused = true; c->modeTip = 0; touchModel();
+  if (enComposing(c, k)) { r.eaten = true; c->seq++; if (c->local) publish(c); else { c->uiWait = GetTickCount64(); PostMessageW(g.main, WM_APP_WAIT, 0, 0); } return r; }      // 英文修正的預覽
   const bool was = c->s->composing();
   bool noGhost = c->s->composing() && c->s->view().ghost.empty() && !c->s->view().candOpen;
   r.eaten = c->s->onKey(k, &r.commit);
@@ -92,7 +93,7 @@ static bool answer(HANDLE h, const std::shared_ptr<Client>& c, bool eaten, const
   uint8_t* o = buf.data() + sizeof(SsResp);
   { std::lock_guard<std::recursive_mutex> l(g.mx);
     const ss::View& v = c->s->view();
-    p->flags = uint16_t((eaten ? RF_EATEN : 0) | (c->s->chinese() ? RF_CHINESE : 0) | (c->s->composing() ? RF_COMPOSING : 0) | (changed ? RF_CHANGED : 0) | ((v.candOpen || (c->s->composing() && (c->aiDue || c->inflight > 0))) ? RF_POLL : 0));
+    p->flags = uint16_t((eaten ? RF_EATEN : 0) | (c->s->chinese() ? RF_CHINESE : 0) | (c->s->composing() ? RF_COMPOSING : 0) | (changed ? RF_CHANGED : 0) | ((v.candOpen || (c->s->composing() && (c->aiDue || c->inflight > 0 || enActive(c)))) ? RF_POLL : 0));
     p->seq = c->seq; p->caret = v.caret;
     size_t n = std::min(commit.size(), size_t(SS_MAXTEXT)); p->commitLen = uint32_t(n); memcpy(o, commit.data(), n * 2); o += n * 2;
     if (withView) { size_t m = std::min(v.preedit.size(), size_t(SS_MAXTEXT)); p->preLen = uint32_t(m); memcpy(o, v.preedit.data(), m * 2); o += m * 2; memcpy(o, v.attr.data(), m); o += m; c->sentSeq = c->seq; }

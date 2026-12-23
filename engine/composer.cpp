@@ -233,6 +233,7 @@ bool Session::settle() {
 }
 bool Session::undoFix() {
   if (keys_.empty()) return false;
+  if (enRev_ && rev_ == enRev_) { keys_ = enKeys_; user_ = enPins_; cur_ = int(keys_.size()); typing_ = false; enRev_ = 0; rev_++; update(); return true; }      // 剛採用的英文修正
   bool had = fixes() > 0; if (plan_.on) for (uint8_t x : plan_.changed) had = had || x;
   if (!had) return false;
   noFix_ = true; plan_ = Plan(); rev_++; update(); return true;
@@ -305,6 +306,37 @@ void Session::computeHints() {
 
 std::u16string Session::fullText() const { std::u16string t; for (const Word& w : path_) t += w.text; return t; }
 
+// 以中文字（與自動補的標點）為界，把組字切成一段一段的英數（seg 比 han 多一段）；marks＝false 時自動補的標點算在英數裡
+bool Session::englishParts(EnParts* o, std::vector<std::pair<int, int>>* at, bool marks) const {
+  o->han.clear(); o->seg.clear(); if (at) at->clear(); if (keys_.empty() || candOpen_) return false;
+  int from = 0; auto cut = [&](int to) { std::u16string t; for (int k = from; k < to; k++) t += keys_[size_t(k)].ch; o->seg.push_back(t); if (at) at->push_back({from, to}); };
+  for (const Word& w : path_) { int a = w.s; if (w.ends.size() != w.text.size()) return false; for (size_t q = 0; q < w.text.size(); q++) { if (keys_[size_t(a)].t != K_LIT || (marks && keys_[size_t(a)].aut)) { cut(a); o->han += w.text[q]; from = w.ends[q]; } a = w.ends[q]; } }
+  cut(int(keys_.size())); return true;
+}
+bool Session::applyEnglish(const EnParts& was, const std::u16string& fixed) {
+  EnParts now; std::vector<std::pair<int, int>> at; if (!englishParts(&now, &at, true) || now.seg != was.seg || now.han.size() != was.han.size()) return false;      // 英文已經不一樣了
+  std::vector<std::u16string> to;
+  auto split = [&](const std::u16string& han) {
+    size_t h = 0; to.assign(1, u""); for (char16_t c : fixed) { if (h < han.size() && c == han[h]) { h++; to.emplace_back(); } else if (isHan(c)) return false; else to.back() += c < ' ' ? u' ' : c; }
+    return h == han.size();
+  };
+  if (!split(was.han) && !(now.han == was.han && englishParts(&now, &at, false) && split(now.han))) return false;      // 自動補的標點也可能一起被改（，→ ,）
+  if (to == now.seg) return false;
+  const std::vector<Key> keys = keys_; const std::vector<Pin> pins = user_;
+  for (size_t i = at.size(); i-- > 0;) {
+    if (now.seg[i] == to[i]) continue;
+    const int s = at[i].first, d = int(to[i].size()); eraseKeys(s, at[i].second); for (Pin& p : user_) if (p.s >= s) { p.s += d; p.e += d; }
+    std::vector<Key> add; for (char16_t c : to[i]) { Key k; k.t = K_LIT; k.ch = c; add.push_back(k); }
+    keys_.insert(keys_.begin() + s, add.begin(), add.end()); if (s + d < int(keys_.size())) keys_[size_t(s + d)].brk = true;
+  }
+  cur_ = int(keys_.size()); typing_ = false; plan_.on = false; rev_++; update();
+  // 中文維持原樣（先前 AI 或規則改好的字，不因重新計算而跑掉）
+  std::u16string han; for (char16_t c : now.han) if (isHan(c)) han += c;
+  bool moved = false; size_t i = 0; for (const Cell& c : cells_) { if (c.t.size() != 1 || !isHan(c.t[0]) || keys_[size_t(c.s)].t == K_LIT) continue; if (i < han.size() && c.t[0] != han[i]) { user_.push_back({c.s, c.e, han[i], true, 0.f}); moved = true; } i++; }
+  if (moved) update();
+  enKeys_ = keys; enPins_ = pins; enRev_ = rev_; return true;
+}
+
 void Session::refreshView() {
   View v; v.chinese = chinese_;
   std::vector<uint8_t> chg;                        // AI 更正過的字（以鍵起點對應）
@@ -356,7 +388,9 @@ void Session::openCandidates(int cell) {
   if (keys_[size_t(z0.s)].t == K_LIT) {
     const char16_t cur = keys_[size_t(z0.s)].ch; const char16_t* v = variantsOf(cur); if (!v) return;
     focus_ = cell; candOpen_ = true; symMode_ = false; sel_ = 0; cand_.clear();
-    for (; *v; v++) if (*v != cur) { Candidate c; c.text = std::u16string(1, *v); c.s = z0.s; c.e = z0.e; c.ends = {z0.e}; cand_.push_back(c); }
+    std::u16string list; if (isMark(cur)) list = u"，。？！、；：";           // 句子的標點可以互換（自動補的「？」按 ↓ 就能改成「，」）
+    for (; *v; v++) if (list.find(*v) == std::u16string::npos) list += *v;
+    for (char16_t x : list) if (x != cur) { Candidate c; c.text = std::u16string(1, x); c.s = z0.s; c.e = z0.e; c.ends = {z0.e}; cand_.push_back(c); }
     if (cand_.empty()) closeCandidates();
     return;
   }
@@ -403,10 +437,11 @@ void Session::loadCandidates() {
   const bool single = !cw || cw->text.size() <= 1;
   size_t nw = 0;
   for (auto& x : words) { if (nw >= 6) break; if (x.cost > 2.5f && nw >= 2) continue; if (!have(cand_, x)) { cand_.push_back(x); nw++; } }
+  std::stable_sort(chars.begin(), chars.end(), [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
+  { size_t n = 0; for (auto& x : chars) { if (n >= 2) break; if (x.text != c.t && !have(cand_, x)) { cand_.push_back(x); n++; } } }          // 最可能的同音字排在跨到隔壁字的詞前面：「再試一次」的「再」按 ↓，第一個就是「在」
   size_t lim = cand_.size() + (single ? 2 : 3);
   for (auto& x : more) { if (cand_.size() >= lim) break; if (x.cost > 0.8f || x.score < -9.5f) continue; if (!have(cand_, x) && !unchanged(x)) cand_.push_back(x); }
   // 3) 單字：目前的字放最後，讓第一個就是最可能想換成的字
-  std::stable_sort(chars.begin(), chars.end(), [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
   std::vector<Candidate> cur;
   for (auto& x : chars) { if (!c.raw && x.text == c.t) cur.push_back(x); else if (!have(cand_, x)) cand_.push_back(x); }
   size_t at = std::min(cand_.size(), size_t(std::max(1, cfg_->perPage)) - 1);

@@ -40,3 +40,5 @@
 #define IDM_EXIT 2005
 #define IDM_COPY 2006
 #define IDM_GHOST 2007
+#define IDC_ENKEY 1060
+#define IDR_ENWORDS 300

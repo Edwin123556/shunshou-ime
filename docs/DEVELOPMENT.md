@@ -10,18 +10,19 @@
 | 資料夾 | 內容 |
 |---|---|
 | `engine/` | 選字引擎（C++17，不依賴 Windows，可在 Linux 直接測試） |
-| `server/` | 背景程式：候選窗、灰字、AI、學習、設定、試打視窗 |
+| `server/` | 背景程式：候選窗、灰字、AI、英文修正、學習、設定、試打視窗 |
 | `tip/` | Windows 輸入法元件（TSF），x64 與 x86 各一份 |
 | `common/` | 兩邊共用的通訊格式與鍵盤對照 |
 | `installer/` | NSIS 安裝程式：`setup.nsi` 完整版、`update.nsi` 免管理員更新包、`try.nsi` 免安裝試打版 |
 | `tests/` | 引擎測試、模擬輸入法宿主、假的 AI API |
 | `tools/` | 詞庫與標點模型的訓練、評測工具 |
-| `data/` | 補充詞、多音字、常見念法 |
+| `data/` | 補充詞、多音字、常見念法、英文字典 |
 
 幾個設計重點：
 
 - DLL 會載入每個應用程式，所以盡量小而簡單。所有判斷都在背景程式，背景程式可以單獨更新。
 - `common/ipc.h` 的格式從第一版起沒有改過，所以新版背景程式可以搭配舊版 DLL。更新包就是靠這點做到不需要管理者權限。
+- 英文修正（`server/english.cpp`）全部在背景程式完成：用系統快捷鍵觸發，以模擬按鍵和剪貼簿讀取、貼上，不使用鍵盤掛鉤。貼上前會重新選取並核對內容，不一致就不改。
 - 兩份背景程式同時存在時，版本較新的會請較舊的存檔結束，再接手（`server/main.cpp`）。
 
 ## 編譯
@@ -51,7 +52,17 @@ g++ -std=c++17 -O2 -g -fsanitize=address,undefined -o /tmp/t tests/test_composer
 g++ -std=c++17 -O1 -o /tmp/a tests/test_ai.cpp engine/*.cpp && /tmp/a model.dat
 ```
 
-`tests/tsf_host.cpp` 是模擬的輸入法宿主，可以在 Wine 或 Windows 載入真正的 DLL，搭配背景程式做端對端測試。`tests/mock_api.py` 是假的 Claude／Gemini API，可以模擬限流、逾時、亂回等狀況。
+`tests/tsf_host.cpp` 是模擬的輸入法宿主，可以在 Wine 或 Windows 載入真正的 DLL，搭配背景程式做端對端測試。`tests/en_host.cpp` 會開一個真的編輯框，測試英文修正的整個流程，並模擬不同程式的脾氣。`tests/mock_api.py` 是假的 Claude／Gemini API，可以模擬限流、逾時、亂回等狀況。
+
+## 英文字典
+
+`data/enwords.bin` 只用來找出可能拼錯的字，附在請求裡提醒 AI 多看一眼，不會自己改字。改了 `data/enwords_extra.txt` 之後這樣重建：
+
+```bash
+npm pack dictionary-en dictionary-en-gb      # 解開後各有一個 package/ 資料夾
+pip download symspellpy --no-deps            # 解開後取 frequency_dictionary_en_82_765.txt
+python3 tools/enwords.py en_US資料夾 en_GB資料夾 frequency_dictionary_en_82_765.txt data/enwords_extra.txt data/enwords.bin
+```
 
 ## 準確率評測
 

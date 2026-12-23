@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 #include "composer.h"
+#include "enwords.h"
 
 namespace ss {
 struct JVal {
@@ -21,6 +22,20 @@ std::string jsonStr(const std::string& utf8);          // 含引號與跳脫
 enum AiKind { AI_CLAUDE = 0, AI_GEMINI = 1, AI_OPENAI = 2 };   // 2＝Ollama / LM Studio 等相容端點
 
 std::string aiBody(AiKind kind, const std::string& model, const AiRequest& r, bool sendBefore, bool stream, bool next = true);
+// 英文拼字與文法。有中文時，把英文一段一段拿出來請 AI 改，再放回原位：中文一個字都不會動
+struct EnText {
+  std::u16string orig; bool mixed = false;                 // mixed＝裡面有中文
+  struct Part { size_t at, n; }; std::vector<Part> parts;  // 英文片段在原文的位置（不含前後空白）
+  std::vector<std::string> odd;                            // 字典裡沒有的字
+};
+bool enHas(const std::u16string& s);                       // 有沒有英文單字
+EnText enText(const std::u16string& s, const EnWords* dict);
+std::string enBody(AiKind kind, const std::string& model, const EnText& t);
+std::string enAgain(AiKind kind, const std::string& model, const EnText& t, const std::string& first, const std::vector<std::string>& left);      // 還留著字典裡沒有的字：指給它看，請它再看一次
+// 兩次回覆可以接在一起傳（新的在前）：同一段取第一個合理的
+bool enParse(const std::string& reply, const EnText& t, std::u16string* fixed, std::u16string* zh, std::string* why);
+struct EnDiff { std::vector<uint8_t> a, b; int n = 0; };   // 原文與新文每個字元有沒有改；n＝改了幾處
+EnDiff enDiff(const std::u16string& a, const std::u16string& b);
 std::string aiPingBody(AiKind kind, const std::string& model);  // 測速用
 
 struct AiUsage { long in = 0, out = 0; };

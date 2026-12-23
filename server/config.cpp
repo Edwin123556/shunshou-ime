@@ -41,10 +41,11 @@ bool loadConfig() {
   B(s.hintBar, "hintBar"); B(s.fixTypos, "fixTypos"); B(s.msPunct, "msPunct"); B(s.autoPunct, "autoPunct"); B(s.aiCorrect, "aiCorrect"); B(s.aiGhost, "aiGhost"); B(s.afterCommit, "afterCommit"); I(s.maxLen, "maxLen", 16, 120);
   I(c.engine, "engine", 0, 4); S(c.claudeModel, "claudeModel"); S(c.geminiModel, "geminiModel"); S(c.claudeUrl, "claudeUrl"); S(c.geminiUrl, "geminiUrl"); S(c.localUrl, "localUrl"); S(c.localModel, "localModel");
   I(c.delayMs, "delayMs", 80, 3000); I(c.minGapMs, "minGapMs", 100, 10000); c.capUsd = j["capUsd"].num(c.capUsd); c.priceIn = j["priceIn"].num(c.priceIn); c.priceOut = j["priceOut"].num(c.priceOut);
-  I(c.geminiDay, "geminiDay", 0, 1000000); I(c.geminiMin, "geminiMin", 1, 10000); I(c.claudeMin, "claudeMin", 1, 10000); B(c.sendBefore, "sendBefore"); I(c.fontPx, "fontPx", 12, 40); I(c.ghostStyle, "ghostStyle", 0, 1); S(c.blockApps, "blockApps");
+  I(c.geminiDay, "geminiDay", 0, 1000000); I(c.geminiMin, "geminiMin", 1, 10000); I(c.claudeMin, "claudeMin", 1, 10000); B(c.sendBefore, "sendBefore"); I(c.fontPx, "fontPx", 12, 40); I(c.ghostStyle, "ghostStyle", 0, 1); I(c.enKey, "enKey", 0, 3); S(c.blockApps, "blockApps");
 #undef B
 #undef I
 #undef S
+  { int a = 0, b = 0; std::string v = j["version"].str(); if (!v.empty() && sscanf(v.c_str(), "%d.%d", &a, &b) == 2 && a == 0 && b < 4) s.aiGhost = s.ghostLocal = s.afterCommit = false; }      // 0.4 起灰字預設關閉（很少用到），想用再開
   // 平常以 DPAPI 加密保存；手動編輯時可寫成 "plain:金鑰"，下次儲存會自動加密
   auto key = [&](const char* k) { std::string v = j[k].str(); return v.compare(0, 6, "plain:") == 0 ? v.substr(6) : dpapi(unhex(v), false); };
   c.claudeKey = key("claudeKey"); c.geminiKey = key("geminiKey");
@@ -61,7 +62,7 @@ bool saveConfig() {
   n("layout", s.layout); n("perPage", s.perPage); b("ghostLocal", s.ghostLocal); b("learn", s.learn); b("jumpEnd", s.jumpEnd); b("fuzzyTone", s.fuzzyTone); b("fuzzyEn", s.fuzzyEn); b("fuzzyZh", s.fuzzyZh); b("hintBar", s.hintBar); b("fixTypos", s.fixTypos); b("msPunct", s.msPunct); b("autoPunct", s.autoPunct);
   b("aiCorrect", s.aiCorrect); b("aiGhost", s.aiGhost); b("afterCommit", s.afterCommit); n("maxLen", s.maxLen); n("engine", c.engine); q("claudeModel", c.claudeModel); q("geminiModel", c.geminiModel); q("claudeUrl", c.claudeUrl); q("geminiUrl", c.geminiUrl);
   q("localUrl", c.localUrl); q("localModel", c.localModel); n("delayMs", c.delayMs); n("minGapMs", c.minGapMs); n("capUsd", c.capUsd); n("priceIn", c.priceIn); n("priceOut", c.priceOut); n("geminiDay", c.geminiDay); n("geminiMin", c.geminiMin); n("claudeMin", c.claudeMin);
-  b("sendBefore", c.sendBefore); n("fontPx", c.fontPx); n("ghostStyle", c.ghostStyle); q("blockApps", c.blockApps); q("claudeKey", hex(dpapi(c.claudeKey, true))); q("geminiKey", hex(dpapi(c.geminiKey, true)));
+  b("sendBefore", c.sendBefore); n("fontPx", c.fontPx); n("ghostStyle", c.ghostStyle); n("enKey", c.enKey); q("blockApps", c.blockApps); q("claudeKey", hex(dpapi(c.claudeKey, true))); q("geminiKey", hex(dpapi(c.geminiKey, true)));
   o += "  \"version\": \"" APP_VERSION_A "\"\n}\n";
   return writeFile(g.dataDir + L"\\config.json", o);
 }
