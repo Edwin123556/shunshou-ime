@@ -1,0 +1,76 @@
+#pragma code_page(65001)
+#include <windows.h>
+#include "resource.h"
+IDI_APP ICON "../assets/app.ico"
+1 24 "app.manifest"
+IDD_SET DIALOGEX 0, 0, 440, 312
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "順手注音 設定"
+FONT 9, "Microsoft JhengHei UI"
+BEGIN
+  GROUPBOX "AI 檢查與灰字預測", -1, 8, 4, 424, 150
+  LTEXT "引擎", -1, 16, 18, 50, 10
+  COMBOBOX IDC_ENGINE, 70, 16, 160, 120, CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL
+  LTEXT "停頓多久才問", -1, 242, 18, 52, 10
+  COMBOBOX IDC_DELAY, 296, 16, 128, 100, CBS_DROPDOWNLIST | WS_TABSTOP
+  LTEXT "Claude 金鑰", -1, 16, 35, 52, 10
+  EDITTEXT IDC_CKEY, 70, 33, 160, 13, ES_AUTOHSCROLL | ES_PASSWORD
+  LTEXT "每月上限 US$", -1, 242, 35, 52, 10
+  EDITTEXT IDC_CAP, 296, 33, 40, 13, ES_AUTOHSCROLL
+  LTEXT "Gemini 金鑰", -1, 16, 51, 52, 10
+  EDITTEXT IDC_GKEY, 70, 49, 160, 13, ES_AUTOHSCROLL | ES_PASSWORD
+  LTEXT "本機模型網址", -1, 16, 67, 52, 10
+  EDITTEXT IDC_LURL, 70, 65, 160, 13, ES_AUTOHSCROLL
+  LTEXT "模型名稱", -1, 242, 67, 52, 10
+  EDITTEXT IDC_LMODEL, 296, 65, 128, 13, ES_AUTOHSCROLL
+  AUTOCHECKBOX "用 AI 檢查整句並改錯字", IDC_AICOR, 16, 82, 120, 11
+  AUTOCHECKBOX "用灰字猜接下來要打的話", IDC_AIGHOST, 150, 82, 126, 11
+  AUTOCHECKBOX "送出後繼續猜下一句", IDC_AFTER, 296, 82, 126, 11
+  AUTOCHECKBOX "連同游標前的文字一起參考（較準，但會多傳送約 120 字）", IDC_BEFORE, 16, 95, 320, 11
+  PUSHBUTTON "測試速度", IDC_SPEED, 16, 109, 50, 15
+  EDITTEXT IDC_RESULT, 70, 109, 354, 28, ES_MULTILINE | ES_READONLY | WS_VSCROLL
+  LTEXT "開啟後，正在打的句子會傳到所選的服務。Gemini 免費版的內容可能被 Google 用來改進產品，公司資料請先確認規定。", -1, 16, 140, 410, 10
+  GROUPBOX "打字習慣", -1, 8, 157, 424, 97
+  LTEXT "鍵盤", -1, 16, 170, 24, 10
+  COMBOBOX IDC_LAYOUT, 42, 168, 80, 60, CBS_DROPDOWNLIST | WS_TABSTOP
+  AUTOCHECKBOX "聲調打錯也能辨識", IDC_FTONE, 150, 169, 100, 11
+  AUTOCHECKBOX "ㄣ ㄥ 不分", IDC_FEN, 256, 169, 60, 11
+  AUTOCHECKBOX "ㄓㄗ ㄔㄘ ㄕㄙ 不分", IDC_FZH, 322, 169, 106, 11
+  AUTOCHECKBOX "只打聲母時列出其他選擇", IDC_HINT, 16, 184, 120, 11
+  AUTOCHECKBOX "選完字游標跳回句尾", IDC_JUMP, 150, 184, 100, 11
+  AUTOCHECKBOX "離線灰字（不用 AI）", IDC_GLOCAL, 256, 184, 110, 11
+  AUTOCHECKBOX "按錯鍵時依整句自動修正（隔壁鍵、漏按、多按、顛倒；修過的字有底線，Ctrl+Z 還原）", IDC_FIX, 16, 198, 410, 11
+  AUTOCHECKBOX "標點打法和微軟注音相同（Shift＝半形，Ctrl＝全形）", IDC_MSP, 16, 211, 200, 11
+  AUTOCHECKBOX "一句打完按空白，自動補標點（再按一次＝空格）", IDC_AUTOP, 224, 211, 204, 11
+  AUTOCHECKBOX "記住我改過的字和常打的句子", IDC_LEARN, 16, 225, 130, 11
+  PUSHBUTTON "清除學習資料…", IDC_CLEAR, 150, 223, 70, 15
+  LTEXT "學習資料只存在這台電腦，並以你的 Windows 帳號加密。", -1, 16, 241, 400, 10
+  GROUPBOX "外觀", -1, 8, 257, 424, 30
+  LTEXT "候選字大小", -1, 16, 270, 44, 10
+  COMBOBOX IDC_FONTPX, 62, 268, 70, 100, CBS_DROPDOWNLIST | WS_TABSTOP
+  LTEXT "灰字位置", -1, 150, 270, 40, 10
+  COMBOBOX IDC_GSTYLE, 192, 268, 100, 60, CBS_DROPDOWNLIST | WS_TABSTOP
+  LTEXT "", IDC_STATUS, 10, 292, 300, 18
+  DEFPUSHBUTTON "儲存", IDOK, 320, 292, 54, 16
+  PUSHBUTTON "取消", IDCANCEL, 378, 292, 54, 16
+END
+1 VERSIONINFO
+FILEVERSION 0,3,2,0
+PRODUCTVERSION 0,3,2,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040404B0"
+    BEGIN
+      VALUE "FileDescription", "順手注音輸入法"
+      VALUE "ProductName", "順手注音"
+      VALUE "FileVersion", "0.3.2"
+      VALUE "ProductVersion", "0.3.2"
+      VALUE "OriginalFilename", "ShunShou.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0404, 1200
+  END
+END

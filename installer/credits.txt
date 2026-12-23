@@ -1,0 +1,15 @@
+順手注音 0.3.2　授權與資料來源
+
+選字詞庫（model.dat）由下列公開資料統計而成，檔案內只有詞、讀音與機率，不含原文：
+・小麥注音 McBopomofo 詞庫（MIT License, Mengjuei Hsieh et al.）
+・新酷音 libchewing-data 詞庫（LGPL-2.1-or-later, libchewing Core Team）
+・Rime 八股文 essay（LGPL-3.0，用於補充詞彙）
+・open-gram 三元統計（CC BY-SA 3.0，已轉為台灣繁體用詞並重新內插）
+・中文維基百科（CC BY-SA）
+・DRCD 台達閱讀理解資料集（CC BY-SA 3.0）
+・PTT 中文語料（Apache-2.0, zake7749）
+・政府會議逐字稿 archive.tw（CC0）
+・MDN（CC BY-SA 2.5）、Python 說明文件中譯（CC0）、freeCodeCamp、LibreOffice、VS Code、Android、Firefox 的繁體中文文件與介面字串（依各專案授權）
+
+各來源的授權如上：CC BY-SA 的部分要求以相同方式分享，LGPL 的部分要求保留來源與授權說明。再散布 model.dat 時，請一併附上本檔。
+自動標點的判斷模型由 archive.tw、PTT、DRCD 與 Common Voice 句子（CC0）訓練。

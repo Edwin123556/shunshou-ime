@@ -1,0 +1,105 @@
+#pragma once
+#ifndef UNICODE
+#define UNICODE
+#define _UNICODE
+#endif
+#include <windows.h>
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+#include "../common/ipc.h"
+#include "../engine/ai_text.h"
+#include "../engine/composer.h"
+
+#define APP_VERSION L"0.3.2"
+#define APP_VERSION_A "0.3.2"
+
+inline std::u16string W2U(const std::wstring& w) { return std::u16string(reinterpret_cast<const char16_t*>(w.data()), w.size()); }
+inline std::wstring U2W(const std::u16string& u) { return std::wstring(reinterpret_cast<const wchar_t*>(u.data()), u.size()); }
+inline std::wstring A2W(const std::string& s) { return U2W(ss::toUtf16(s)); }
+inline std::string W2A(const std::wstring& w) { return ss::toUtf8(W2U(w)); }
+
+enum Engine { ENG_AUTO = 0, ENG_CLAUDE = 1, ENG_GEMINI = 2, ENG_LOCAL = 3, ENG_OFF = 4 };
+
+struct Config {
+  ss::Settings s;
+  int engine = ENG_OFF;
+  std::string claudeKey, geminiKey;                 // 記憶體中為明碼，存檔以 DPAPI 加密
+  std::string claudeModel = "claude-haiku-5-5", geminiModel = "gemini-3.5-flash-lite";
+  std::string claudeUrl = "https://api.anthropic.com", geminiUrl = "https://generativelanguage.googleapis.com";
+  std::string localUrl = "http://127.0.0.1:11434/v1", localModel;
+  int delayMs = 280, minGapMs = 700;
+  double capUsd = 20, priceIn = 0.10, priceOut = 0.50;   // 每百萬 token
+  int geminiDay = 450, geminiMin = 12, claudeMin = 45;
+  bool sendBefore = true;
+  int fontPx = 18; int ghostStyle = 0;              // 0 行內 1 下方
+  std::string blockApps = "keepass.exe;keepassxc.exe;1password.exe;bitwarden.exe";
+};
+struct Usage { std::string month, day; double usd = 0; long claudeCalls = 0, geminiCalls = 0, tokIn = 0, tokOut = 0; };
+
+struct Client {
+  std::unique_ptr<ss::Session> s;
+  RECT caret{}; int caretState = 0; /* 0 未知 1 正確 2 取不到 */ bool focused = false, local = false, priv = false; ULONGLONG uiWait = 0;
+  uint32_t seq = 1, sentSeq = 0;
+  std::wstring exe; bool noAi = false;
+  uint64_t aiRev = 0; ULONGLONG aiDue = 0, aiAsk = 0; int aiCells = 0; int inflight = 0; bool aiForce = false;
+  ULONGLONG modeTip = 0;
+};
+
+struct UiState {
+  bool visible = false, caretOk = false; RECT caret{}; ss::View v; ULONGLONG modeTip = 0; bool local = false;
+};
+
+struct App {
+  std::recursive_mutex mx;
+  std::unique_ptr<ss::Model> model; std::unique_ptr<ss::UserModel> user;
+  Config cfg; Usage use;
+  std::vector<std::shared_ptr<Client>> clients; std::weak_ptr<Client> active;
+  UiState ui;
+  HWND main = nullptr; HINSTANCE inst = nullptr;
+  std::wstring dir, dataDir;                        // 程式目錄、使用者資料目錄
+  bool portable = false;
+  std::deque<std::string> recent;                   // 最近送出的按鍵紀錄（只放記憶體，供使用者自己複製回報）
+  std::condition_variable_any aiCv; std::atomic<bool> quit{false};
+  // AI 量測
+  std::deque<double> lat; std::string lastErr; std::string lastEngine; ULONGLONG lastErrAt = 0;
+};
+extern App g;
+
+#define WM_APP_UI (WM_APP + 1)
+#define WM_APP_TRAY (WM_APP + 2)
+#define WM_APP_SPEED (WM_APP + 3)
+#define WM_APP_WAIT (WM_APP + 4)
+
+// config.cpp
+bool loadConfig(); bool saveConfig(); void loadUser(); void saveUser(bool force); void saveUsage();
+std::string dpapi(const std::string& in, bool protect); bool writeFile(const std::wstring& p, const std::string& d); bool readFile(const std::wstring& p, std::string* d);
+// ipc.cpp
+void ipcStart(); void ipcStop(); void touchModel();
+struct Reply { bool eaten = false; std::u16string commit; };
+Reply clientKey(const std::shared_ptr<Client>& c, const ss::KeyInput& k);
+void clientToggle(const std::shared_ptr<Client>& c, std::u16string* commit);
+void clientFocus(const std::shared_ptr<Client>& c, bool in);
+void clientCaret(const std::shared_ptr<Client>& c, const RECT& r, bool ok);
+void publish(const std::shared_ptr<Client>& c);
+std::shared_ptr<Client> newClient(const std::wstring& exe, bool local); void dropClient(const std::shared_ptr<Client>& c);
+bool aiEnabled();
+// net.cpp
+struct HttpResult { int status = 0; std::string body, err; double ttft = 0, total = 0; long retryAfter = 0; long rpm = 0; };
+typedef bool (*ChunkFn)(void* ctx, const char* p, size_t n);
+HttpResult httpPost(const std::string& url, const std::vector<std::string>& headers, const std::string& body, ChunkFn fn, void* ctx, int timeoutMs);
+HttpResult httpGet(const std::string& url, const std::vector<std::string>& headers, int timeoutMs);
+// ai.cpp
+void aiStart(); void aiStop(); void aiKick(); void aiReset();
+std::string aiSpeedTest(const Config& c, std::atomic<bool>* cancel);
+std::wstring aiStatus();
+double aiMedian();
+// ui.cpp
+bool uiInit(); void uiUpdate(); void uiShutdown(); int uiScale(HWND h);
+// settings.cpp / tryout.cpp
+void showSettings(HWND parent); void showTryout(bool first); bool tryoutMessage(MSG* m);
