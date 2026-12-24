@@ -47,19 +47,38 @@ BEGIN
   AUTOCHECKBOX "一句打完按空白，自動補標點（再按一次＝空格）", IDC_AUTOP, 224, 211, 204, 11
   AUTOCHECKBOX "記住我改過的字和常打的句子", IDC_LEARN, 16, 225, 130, 11
   PUSHBUTTON "清除學習資料…", IDC_CLEAR, 150, 223, 70, 15
+  PUSHBUTTON "固定常用語（地址、電話…）", IDC_PHRASES, 256, 223, 120, 15
   LTEXT "學習資料只存在這台電腦，並以你的 Windows 帳號加密。", -1, 16, 241, 400, 10
   GROUPBOX "外觀", -1, 8, 257, 424, 30
   LTEXT "候選字大小", -1, 16, 270, 44, 10
   COMBOBOX IDC_FONTPX, 62, 268, 70, 100, CBS_DROPDOWNLIST | WS_TABSTOP
   LTEXT "灰字位置", -1, 150, 270, 40, 10
   COMBOBOX IDC_GSTYLE, 192, 268, 100, 60, CBS_DROPDOWNLIST | WS_TABSTOP
+  AUTOCHECKBOX "選字時直接打開全頁", IDC_CFULL, 304, 269, 120, 12
   LTEXT "", IDC_STATUS, 10, 292, 300, 18
   DEFPUSHBUTTON "儲存", IDOK, 320, 292, 54, 16
   PUSHBUTTON "取消", IDCANCEL, 378, 292, 54, 16
 END
+IDD_PHR DIALOGEX 0, 0, 360, 216
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "順手注音 固定常用語"
+FONT 9, "Microsoft JhengHei UI"
+BEGIN
+  LTEXT "打出代號（例如「地址」），後面會出現灰字，按 Tab 就換成整串內容。不想換就繼續打。", -1, 10, 8, 340, 10
+  LISTBOX IDC_PLIST, 10, 22, 340, 92, LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_USETABSTOPS | WS_VSCROLL | WS_BORDER | WS_TABSTOP
+  LTEXT "代號（2～8 個字）", -1, 10, 122, 66, 10
+  EDITTEXT IDC_PKEY, 78, 120, 90, 13, ES_AUTOHSCROLL
+  LTEXT "內容", -1, 10, 140, 60, 10
+  EDITTEXT IDC_PTEXT, 78, 138, 272, 13, ES_AUTOHSCROLL
+  PUSHBUTTON "新增／更新", IDC_PADD, 78, 156, 60, 15
+  PUSHBUTTON "刪除選取的", IDC_PDEL, 142, 156, 60, 15
+  LTEXT "只存在這台電腦，並以你的 Windows 帳號加密。送出後的文字和平常打的字一樣，開著 AI 時可能會被當成前文參考。請不要存密碼。", -1, 10, 178, 340, 18
+  DEFPUSHBUTTON "儲存", IDOK, 238, 198, 54, 15
+  PUSHBUTTON "取消", IDCANCEL, 296, 198, 54, 15
+END
 1 VERSIONINFO
-FILEVERSION 0,4,1,0
-PRODUCTVERSION 0,4,1,0
+FILEVERSION 0,4,2,0
+PRODUCTVERSION 0,4,2,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -67,8 +86,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "順手注音輸入法"
       VALUE "ProductName", "順手注音"
-      VALUE "FileVersion", "0.4.1"
-      VALUE "ProductVersion", "0.4.1"
+      VALUE "FileVersion", "0.4.2"
+      VALUE "ProductVersion", "0.4.2"
       VALUE "OriginalFilename", "ShunShou.exe"
     END
   END

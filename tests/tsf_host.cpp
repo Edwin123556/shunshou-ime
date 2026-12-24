@@ -105,6 +105,28 @@ int wmain(int argc, wchar_t** argv) {
   if (aiMode) {      // 需搭配假 API
     type("ji3y94dl3xm4"); wstring before = D->t; pump(2500); printf("AI 前[%s] 後[%s]\n", A(before).c_str(), A(D->t).c_str()); CHECK(D->t == L"我再考慮", "AI 校正 %s", A(D->t).c_str()); CHECK(key(VK_TAB), "Tab 應被吃掉"); CHECK(D->t == L"我再考慮一下，晚點給你答案", "AI 續寫 %s", A(D->t).c_str()); CHECK(!D->comp, "已送出"); clear();
     type("ji3y94dl3xm4"); pump(2500); type("u6"); pump(120); if (hold || argc > 3) { pump(8000); } CHECK(D->t.substr(0, 4) == L"我再考慮", "跟打 %s", A(D->t).c_str()); key(VK_TAB); CHECK(D->t == L"我再考慮一下，晚點給你答案", "跟打後 Tab %s", A(D->t).c_str()); clear();
+  } else if (argc > 2 && !wcscmp(argv[2], L"panel")) {      // 全頁選字、全頁符號表；argv[3]=old：舊版元件配新版背景程式
+    const bool old = argc > 3 && !wcscmp(argv[3], L"old"); auto sym = [] { ks(VK_MENU, true); bool e = key(VK_OEM_COMMA, false, true); ks(VK_MENU, false); return e; };
+    auto win = [](int minH) { HWND h = FindWindowW(L"ShunShouPanel", L"ShunShouPanel"); RECT r; return h && IsWindowVisible(h) && GetWindowRect(h, &r) && r.bottom - r.top > minH ? h : nullptr; }; auto wait = [&](bool on) { for (int i = 0; i < 40 && !win(100) == on; i++) pump(50); return win(100) != nullptr; };
+    auto click = [&](int x, int y) { if (HWND h = win(100)) PostMessageW(h, WM_LBUTTONDOWN, 0, MAKELPARAM(x, y)); pump(300); };
+    CHECK(sym(), "Ctrl+Alt+, 應被吃掉"); CHECK(wait(true), "符號表要出現"); CHECK(D->t.empty() && !D->comp, "還沒輸入 %s", A(D->t).c_str()); CHECK(key(VK_RIGHT), "→"); CHECK(key(VK_RETURN), "Enter"); CHECK(D->t == L"。" && !D->comp, "閒置時直接輸入 %s", A(D->t).c_str()); CHECK(!wait(false), "選完收起"); clear();
+    sym(); wait(true); CHECK(sym(), "再按"); CHECK(!wait(false), "再按一次就關"); clear();
+    sym(); wait(true); click(81, 45); CHECK(D->t == L"，" && !D->comp, "滑鼠點選（閒置）%s", A(D->t).c_str()); CHECK(!wait(false), "點完收起"); clear();
+    type("su3cl3"); sym(); CHECK(wait(true), "組字中打開"); click(81, 45); CHECK(D->t == L"你好，" && D->comp, "滑鼠點選（組字中）%s", A(D->t).c_str()); key(VK_RETURN); CHECK(D->t == L"你好，" && !D->comp, "送出 %s", A(D->t).c_str()); clear();
+    sym(); wait(true); key('3'); key(VK_RETURN, true); key(VK_RIGHT); key(VK_RETURN, true); key(VK_ESCAPE); CHECK(D->t == L"「」", "連續輸入 %s", A(D->t).c_str()); clear();
+    sym(); wait(true); T->es->OnSetFocus(T->dm, nullptr); CHECK(!wait(false), "換到別的輸入框就收起"); type("su3cl3"); CHECK(D->t == L"你好", "之後照常 %s", A(D->t).c_str()); key(VK_RETURN); clear();
+    sym(); wait(true); type("su3cl3"); CHECK(D->t == L"你好" && !wait(false), "開著時直接打字 %s", A(D->t).c_str()); key(VK_RETURN); clear();
+    if (!old) {
+      const GUID gk = {0x5c0e2f7a, 0x3b64, 0x4e0c, {0x9d, 0x41, 0x7a, 0x6b, 0x1f, 0x2c, 0x8e, 0x93}}; BOOL e = FALSE; ks(VK_CONTROL, true); ks(VK_MENU, true); T->ks->OnPreservedKey(C, gk, &e); ks(VK_MENU, false); ks(VK_CONTROL, false); CHECK(e && wait(true), "系統快捷鍵的路徑"); key(VK_ESCAPE); CHECK(!wait(false), "Esc");
+      tapShift(); CHECK(!key('A'), "英文模式不攔"); clear(); CHECK(sym() && wait(true), "英文模式也能開"); key(VK_RETURN); CHECK(D->t == L"，", "英文模式輸入 %s", A(D->t).c_str()); CHECK(!key('B') && D->t == L"，b", "之後英文照常 %s", A(D->t).c_str()); clear(); sym(); wait(true); key('H'); CHECK(D->t == L"h" && !D->comp && !wait(false), "英文模式開著時打字 %s", A(D->t).c_str()); CHECK(!key('I'), "之後不攔"); tapShift(); clear();
+    }
+    type("g4"); const wstring was = D->t; key(VK_DOWN); pump(200); key(VK_RIGHT); pump(300); HWND h = win(100); RECT r{}; if (h) GetWindowRect(h, &r); CHECK(h && r.right - r.left > 250, "全頁選字 寬 %ld", r.right - r.left); key(VK_RIGHT); key('2'); CHECK(D->t.size() == 1 && D->t != was && D->comp, "選第二欄第二個 %s", A(D->t).c_str()); CHECK(!wait(false), "選完收起"); key(VK_RETURN); clear();
+  } else if (argc > 2 && !wcscmp(argv[2], L"phrase")) {      // 固定常用語（需先存好「地址」）：argv[3]＝內容
+    const wstring full = argc > 3 ? argv[3] : L"";
+    type("2u453"); CHECK(D->t == L"地址", "打代號 %s", A(D->t).c_str()); pump(300); CHECK(key(VK_TAB), "Tab 應被吃掉"); CHECK(D->t == full && !D->comp, "換成內容 %s", A(D->t).c_str()); clear();
+    type("ji35j4y942u453"); const wstring had = D->t; pump(2500); CHECK(key(VK_TAB), "Tab"); CHECK(D->t == had.substr(0, had.size() - 2) + full && !D->comp, "句中 %s", A(D->t).c_str()); printf("句中：%s\n", A(D->t).c_str()); clear();
+    type("2u453"); key(VK_RETURN); CHECK(D->t == L"地址" && !D->comp, "Enter 照原字 %s", A(D->t).c_str()); clear();
+    type("2u453g4"); key(VK_TAB); CHECK(D->t.substr(0, 2) == L"地址" && D->t.size() == 3, "繼續打就不換 %s", A(D->t).c_str()); key(VK_RETURN); clear();
   } else if (argc > 2 && (!wcscmp(argv[2], L"teach") || !wcscmp(argv[2], L"recall"))) {      // 教一個字 → 換版本後還記不記得
     if (argv[2][0] == 't') { type("g4xu4"); wstring o = D->t; key(VK_DOWN); pump(200); key('2'); pump(200); printf("原本 %s，改選 %s\n", A(o).c_str(), A(D->t).c_str()); CHECK(D->t != o, "應該換了字"); key(VK_RETURN); clear(); type("g4xu4"); printf("再打一次 %s\n", A(D->t).c_str()); key(VK_RETURN); clear(); }
     else { type("g4xu4"); printf("換版本後 %s\n", A(D->t).c_str()); key(VK_RETURN); clear(); }

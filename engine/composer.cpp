@@ -1,15 +1,21 @@
 #include "composer.h"
+#include "symbols.h"
 #include "mark.h"
 #include <algorithm>
 #include <cmath>
 
 namespace ss {
-static const char16_t* SYMBOLS[] = {u"…", u"、", u"·", u"※", u"→", u"←", u"↑", u"↓", u"⇒", u"○", u"●", u"◎", u"★", u"☆", u"□", u"■", u"△", u"▲",
-  u"①", u"②", u"③", u"④", u"⑤", u"「", u"」", u"『", u"』", u"【", u"】", u"《", u"》", u"〈", u"〉", u"（", u"）", u"—", u"～", u"℃", u"°", u"％", u"×", u"÷", u"±", u"≠", u"≤", u"≥", u"≈", u"∞", u"√", u"§", u"€", u"¥", u"£", u"♪"};
-
 static bool numeral(char16_t c) { static const std::u16string N = u"零一二兩三四五六七八九十百千萬億"; return N.find(c) != std::u16string::npos; }
 static bool sentenceEnd(char16_t c) { return c == u'。' || c == u'？' || c == u'！' || c == '\n' || c == '\r'; }
-static bool boundary(char16_t c) { return sentenceEnd(c) || c == u'，' || c == ' ' || c == u'；' || c == u'：' || c == u'、' || c == u'…'; }
+static bool boundary(char16_t c) { return sentenceEnd(c) || c == u'，' || c == ' ' || c == u'；' || c == u'：' || c == u'、' || c == u'…' || c == '\t'; }
+// 這次組字之前已經在畫面上的文字：半形標點、括號、表格分隔也算新的一句（「地址:」後面接著打地址）；10:30、1,000 不算
+static bool boundaryAt(const std::u16string& t, size_t i) {
+  static const std::u16string S = u",:;?!()[]{}<>|\"（）「」『』【】《》〈〉｜";
+  const char16_t c = t[i]; if (boundary(c)) return true;
+  if (S.find(c) == std::u16string::npos) return false;
+  auto dig = [&](size_t k) { return k < t.size() && t[k] >= '0' && t[k] <= '9'; };
+  return !((c == ',' || c == ':') && i > 0 && dig(i - 1) && dig(i + 1));
+}
 
 Session::Session(const Model& m, UserModel* u, const Settings* cfg) : m_(m), u_(u), cfg_(cfg), dec_(m, u), fix_(m, u) { refreshView(); }
 
@@ -49,8 +55,11 @@ bool Session::pendingAt(int k) const { return k > 0 && k <= int(keys_.size()) &&
 int Session::cellEndingAt(int k) const { for (size_t i = 0; i < cells_.size(); i++) if (cells_[i].e == k) return int(i); return -1; }
 int Session::cellStartingAt(int k) const { for (size_t i = 0; i < cells_.size(); i++) if (cells_[i].s == k) return int(i); return -1; }
 
+static bool symbolKey(const KeyInput& k) { return k.ctrl && k.alt && !k.shift && k.vk == 0xBC; }      // Ctrl+Alt+逗號：全頁符號表（和微軟注音相同）
+
 bool Session::wouldEat(const KeyInput& k) const {
   const bool comp = !keys_.empty();
+  if (symbolKey(k)) return true;
   if (k.alt) return false;
   if (k.ctrl) return (comp && k.vk == 'Z' && !k.shift) || ((comp || chinese_) && ctrlPunct(k.ch));
   if (comp || candOpen_) {
@@ -156,7 +165,7 @@ std::vector<Pin> Session::planPins(size_t* used, bool* full) const {
 }
 
 void Session::update() {
-  if (keys_.empty()) { dec_.release(); fix_.release(); noFix_ = false; path_.clear(); cells_.clear(); ghost_.clear(); hints_.clear(); closeCandidates(); refreshView(); return; }
+  if (keys_.empty()) { dec_.release(); fix_.release(); noFix_ = false; path_.clear(); cells_.clear(); ghost_.clear(); phrase_.clear(); hints_.clear(); closeCandidates(); refreshView(); return; }
   // 依打字習慣決定：空白鍵＝一聲 的嚴格程度、注音是否可以不照順序打
   int toned = 0, loose = 0; tally(&toned, &loose, true); loose_ = loose;
   DecodeOptions o; o.fuzzyTone = cfg_->fuzzyTone; o.fuzzyEn = cfg_->fuzzyEn; o.fuzzyZh = cfg_->fuzzyZh;
@@ -172,6 +181,7 @@ void Session::update() {
     if (!hit) pins.push_back(a);
   }
   if (plan_.on && used < plan_.base && used < plan_.text.size() && !full) plan_.ghost = false;
+  for (int pass = 0; pass < 2; pass++) {
   dec_.decode(keys_, pins, ctx_, o);
   path_ = dec_.best();
   if (cfg_->fixTypos && !noFix_) {                   // 另外算一次「可能按錯鍵」的整句，明顯較合理才採用
@@ -195,9 +205,21 @@ void Session::update() {
     std::vector<int> bw; for (size_t i = a; i < before_.size();) { if (!isHan(before_[i])) { i++; bw.push_back(-1); continue; } size_t j = i; while (j < before_.size() && isHan(before_[j])) j++; for (int w : dec_.segment(before_.substr(i, j - i))) bw.push_back(w); i = j; }
     dec_.rerank(path_, ctx_, bw, [&](size_t i) { const Word& w = path_[i]; for (const Pin& p : pins) if (p.s < w.e && w.s < p.e) return true; int x = w.s; for (size_t q = 0; q < w.text.size() && q < w.ends.size(); q++) { if (isTypo(x, w.ends[q], w.text[q])) return true; x = w.ends[q]; } return false; });
   }
+  if (pass || noFix_) break;
+  std::vector<Pin> addr = addressPins(); bool need = false;
+  for (const Pin& p : addr) for (const Word& w : path_) { int x = w.s; for (size_t q = 0; q < w.text.size() && q < w.ends.size(); q++) { if (x == p.s && w.ends[q] == p.e && w.text[q] != p.c) need = true; x = w.ends[q]; } }
+  if (!need) break;
+  auto cross = [](const Pin& p, const Pin& q) { return p.s < q.e && q.s < p.e; };
+  addr.erase(std::remove_if(addr.begin(), addr.end(), [&](const Pin& p) { for (const Pin& q : user_) if (cross(p, q)) return true; return false; }), addr.end());
+  pins.erase(std::remove_if(pins.begin(), pins.end(), [&](const Pin& p) { for (const Pin& q : addr) if (cross(p, q)) return true; return false; }), pins.end());
+  if (addr.empty()) break;
+  pins.insert(pins.end(), addr.begin(), addr.end());
+  }
   buildCells();
   ghost_.clear(); ghostSrc_ = GHOST_NONE;
-  if (plan_.on && plan_.ghost && full && used >= plan_.base && used < plan_.text.size() && cfg_->aiGhost && cur_ == int(keys_.size())) {
+  computePhrase();
+  if (phrase_.empty()) historyGhost();                 // 你自己常打的話優先，不讓 AI 的猜測蓋掉
+  if (phrase_.empty() && ghost_.empty() && plan_.on && plan_.ghost && full && used >= plan_.base && used < plan_.text.size() && cfg_->aiGhost && cur_ == int(keys_.size())) {
     // 只有在目前顯示的文字與 AI 句子一致時才接續
     std::u16string t; for (const Cell& c : cells_) t += c.raw ? std::u16string(1, u'\0') : c.t;
     bool same = t.size() == used;
@@ -205,7 +227,7 @@ void Session::update() {
     if (same) { ghost_ = plan_.text.substr(used); ghostSrc_ = GHOST_AI; }
   }
   if (plan_.on && !full) plan_.ghost = false;
-  if (ghost_.empty()) computeGhost();
+  if (phrase_.empty() && ghost_.empty()) localGhost();
   computeHints();
   if (candOpen_ && !symMode_) closeCandidates();
   refreshView();
@@ -275,21 +297,85 @@ std::u16string Session::sentencePrefix() const {
   std::u16string t; for (const Word& w : path_) t += w.text;
   size_t p = t.size(); while (p > 0 && !boundary(t[p - 1])) p--;
   if (p > 0) return t.substr(p);
-  size_t q = before_.size(); while (q > 0 && !boundary(before_[q - 1]) && before_.size() - q < 30) q--;
+  size_t q = before_.size(); while (q > 0 && !boundaryAt(before_, q - 1) && before_.size() - q < 30) q--;
   return before_.substr(q) + t;
 }
 
-void Session::computeGhost() {
+bool Session::historyGhost() {
+  if (!cfg_->ghostLocal || !cfg_->learn || !u_ || cur_ != int(keys_.size()) || path_.empty() || !path_.back().han()) return false;
+  float conf = 0; std::u16string r = u_->completeSentence(sentencePrefix(), &conf);
+  if (r.empty() || conf < 0.45f) return false;
+  ghost_ = r; ghostSrc_ = GHOST_HISTORY; return true;
+}
+void Session::localGhost() {
   if (!cfg_->ghostLocal || cur_ != int(keys_.size()) || path_.empty() || !path_.back().han()) return;
-  float conf = 0;
-  if (u_ && cfg_->learn) {
-    std::u16string r = u_->completeSentence(sentencePrefix(), &conf);
-    if (!r.empty() && conf >= 0.45f) { ghost_ = r; ghostSrc_ = GHOST_HISTORY; return; }
-  }
   size_t han = 0; for (const Word& w : path_) if (w.han()) han += w.text.size();
   if (han + before_.size() < 2) return;
-  std::u16string r = dec_.predict(path_, ctx_, 0.42f, 8, &conf);
+  float conf = 0; std::u16string r = dec_.predict(path_, ctx_, 0.42f, 8, &conf);
   if (!r.empty()) { ghost_ = r; ghostSrc_ = GHOST_LOCAL; }
+}
+
+bool Session::sounds(int s, int e, char16_t c) const {
+  Syl y{}; for (int k = s; k < e; k++) { const Key& q = keys_[size_t(k)]; if (q.t == K_INI) y.i = q.v; else if (q.t == K_MED) y.m = q.v; else if (q.t == K_FIN) y.f = q.v; else if (q.t == K_TONE) y.t = q.v; else if (q.t == K_END) y.t = 1; else return false; }
+  const std::vector<Model::Reading>* r = m_.readings(c); if (!r) return false;
+  for (const Model::Reading& x : *r) { Syl z = sylDecode(m_.sylCodeAt(x.syl)); if (z.i == y.i && z.m == y.m && z.f == y.f && (!y.t || z.t == y.t)) return true; }
+  return false;
+}
+
+// 固定常用語：句尾的字和代號相同，或（選到別的同音字時）讀音完全相同
+void Session::computePhrase() {
+  phrase_.clear(); phraseLen_ = 0;
+  if (cfg_->phrases.empty() || cur_ != int(keys_.size()) || path_.empty()) return;
+  struct C { char16_t c; int s, e; }; std::vector<C> v;
+  for (size_t w = path_.size(); w-- > 0 && v.size() < 16;) { const Word& x = path_[w]; if (x.id == -2 || x.ends.size() != x.text.size()) break; for (size_t q = x.text.size(); q-- > 0;) v.push_back({x.text[q], q ? x.ends[q - 1] : x.s, x.ends[q]}); }
+  auto low = [](char16_t c) { return c >= 'A' && c <= 'Z' ? char16_t(c + 32) : c; };
+  for (int pass = 0; pass < 2; pass++) for (auto& p : cfg_->phrases) {
+    const std::u16string& t = p.first; if (t.size() < 2 || t.size() > v.size() || t.size() <= phraseLen_ || p.second.empty()) continue;
+    bool ok = true;
+    for (size_t i = 0; ok && i < t.size(); i++) { const C& z = v[t.size() - 1 - i]; ok = low(z.c) == low(t[i]) || (pass && keys_[size_t(z.s)].t != K_LIT && keys_[size_t(z.e - 1)].toneEnd() && sounds(z.s, z.e, t[i])); }
+    if (ok) { phrase_ = p.second; phraseLen_ = t.size(); }
+  }
+}
+
+// 地址：路名後面接「數字＋段／巷／弄／號／樓」時，照地址來解讀（二零六巷，不是二零六項）
+std::vector<Pin> Session::addressPins() const {
+  std::vector<Pin> out; struct C { char16_t c; int s, e; bool lit; }; std::vector<C> v;
+  for (const Word& w : path_) { if (w.id == -2 || w.ends.size() != w.text.size()) { v.push_back({0, w.s, w.e, true}); continue; } int a = w.s; for (size_t q = 0; q < w.text.size(); q++) { v.push_back({w.text[q], a, w.ends[q], keys_[size_t(a)].t == K_LIT}); a = w.ends[q]; } }
+  static const std::u16string NUM = u"零一二三四五六七八九十百";
+  auto digit = [](char16_t c) { return (c >= '0' && c <= '9') || (c >= u'０' && c <= u'９'); };
+  auto isRoad = [](const std::u16string& t) {        // 結尾是路名嗎（排除網路、走路…）
+static const char16_t* NOT[] = {u"網路", u"走路", u"馬路", u"道路", u"通路", u"電路", u"線路", u"鐵路", u"公路", u"思路", u"條路", u"段路", u"的路", u"沿路", u"管路", u"迴路", u"逛街", u"上街", u"條街", u"的街"};
+    const size_t n = t.size(); if (n < 2) return false; const char16_t c = t[n - 1];
+    if (c == u'道') return t[n - 2] == u'大'; if (c != u'路' && c != u'街') return false;
+    if (!isHan(t[n - 2])) return false; if (t[n - 2] == u'一' && (n < 4 || !isHan(t[n - 3]) || !isHan(t[n - 4]))) return false;      // 中山一路可以，「一路」不算
+    for (auto* x : NOT) if (t.compare(n - 2, 2, x) == 0) return false; return true; };
+  auto num = [&](size_t i, char16_t* c) { if (i >= v.size()) return false; if (v[i].lit) { *c = v[i].c; return digit(v[i].c); } for (char16_t x : NUM) if (v[i].c == x || sounds(v[i].s, v[i].e, x)) { *c = x; return true; } return false; };
+  auto is = [&](size_t i, char16_t c) { return i < v.size() && (v[i].c == c || (!v[i].lit && sounds(v[i].s, v[i].e, c))); };
+  auto parse = [&](size_t p) {                        // 從 p 開始讀（數字 單位）…
+    while (p < v.size()) {
+      std::vector<std::pair<size_t, char16_t>> got; size_t q = p; char16_t c = 0;
+      auto nums = [&] { size_t n = 0; while (n < 6 && num(q, &c)) { got.push_back({q, c}); q++; n++; } return n > 0; };
+      if (!nums()) return;
+      if (is(q, u'之')) { const size_t k = q, z = got.size(); got.push_back({q++, u'之'}); if (!nums()) { q = k; got.resize(z); } }
+      char16_t unit = 0; for (char16_t u : std::u16string(u"段巷弄號樓")) if (is(q, u)) { unit = u; break; }
+      if (!unit) return;
+      if (unit == u'巷' || unit == u'段' || unit == u'號') {      // 後面接著別的話就不是地址（中山路五項工程）；巷口、巷內可以
+        static const std::u16string NEXT = u"口內底尾旁與和及到前後的";
+        const size_t k = q + 1; char16_t t = 0; size_t z = k; while (z < v.size() && num(z, &t)) z++;
+        const bool more = z > k && (z >= v.size() || is(z, u'弄') || is(z, u'號') || is(z, u'樓') || is(z, u'之') || (unit == u'段' && is(z, u'巷')));      // 後面的數字也要像地址（一項一項檢查不是）
+        const bool open = k >= v.size() || v[k].lit || more || (unit == u'號' && is(k, u'之'));
+        if (v[q].c != unit && !open && (unit == u'段' || NEXT.find(v[k].c) == std::u16string::npos || (unit == u'巷' && v[k].c == u'的'))) return;
+      }
+      got.push_back({q++, unit});
+      if ((unit == u'號' || unit == u'樓') && is(q, u'之')) { const size_t k = q, z = got.size(); got.push_back({q++, u'之'}); if (!nums()) { q = k; got.resize(z); } }
+      for (auto& g : got) if (!v[g.first].lit) { Pin x; x.s = v[g.first].s; x.e = v[g.first].e; x.c = g.second; x.hard = true; out.push_back(x); }
+      p = q;
+    }
+  };
+  std::u16string t = before_.size() > 40 ? before_.substr(before_.size() - 40) : before_;
+  { static const std::u16string IN = u"零一二三四五六七八九十百段巷弄號樓之"; size_t n = t.size(); while (n > 0 && (digit(t[n - 1]) || IN.find(t[n - 1]) != std::u16string::npos)) n--; if (isRoad(t.substr(0, n))) parse(0); }
+  for (size_t i = 0; i < v.size(); i++) { t += v[i].c; if (isRoad(t)) parse(i + 1); }
+  return out;
 }
 
 void Session::computeHints() {
@@ -363,16 +449,18 @@ void Session::refreshView() {
   if (cur_ == 0) v.caret = 0;
   if (candOpen_) {
     v.candOpen = true;
-    int per = std::max(1, std::min(9, cfg_->perPage));
-    int total = symMode_ ? int(sizeof(SYMBOLS) / sizeof(SYMBOLS[0])) : int(cand_.size());
-    v.candPages = (total + per - 1) / per; v.candPage = sel_ / per; v.candSel = sel_ % per;
-    for (int i = v.candPage * per; i < total && i < (v.candPage + 1) * per; i++) v.cands.push_back(symMode_ ? std::u16string(SYMBOLS[i]) : cand_[size_t(i)].text);
-    if (symMode_) v.candCaret = v.caret;
+    if (symMode_) { v.symCat = symCat_; v.symSel = sel_; v.candCaret = v.caret; }
+    else {
+      const int n = pageSize(), total = int(cand_.size()); v.candTotal = total; v.candRows = candAll_ ? per() : 0;
+      v.candPages = (total + n - 1) / n; v.candPage = sel_ / n; v.candSel = sel_ % n;
+      for (int i = v.candPage * n; i < total && i < (v.candPage + 1) * n; i++) v.cands.push_back(cand_[size_t(i)].text);
+    }
   } else {
     v.hints = hints_;
     std::u16string pend;                           // 未完成音節的轉換結果也放進灰字
     if (!cells_.empty() && cells_.back().raw && cur_ == int(keys_.size()) && !path_.empty() && path_.back().han()) pend = std::u16string(1, path_.back().text.back());
-    if (!ghost_.empty()) { v.ghost = pend + ghost_; v.ghostSrc = ghostSrc_; }
+    if (!phrase_.empty()) { v.ghost = u"→" + phrase_; v.ghostSrc = GHOST_PHRASE; }
+    else if (!ghost_.empty()) { v.ghost = pend + ghost_; v.ghostSrc = ghostSrc_; }
     else if (!pend.empty() && (style_ < 0.6f || loose_ > 0)) { v.ghost = pend; v.ghostSrc = GHOST_LOCAL; }
     if (keys_.empty() && !idleGhost_.empty()) { v.ghost = idleGhost_; v.ghostSrc = GHOST_AI; }
   }
@@ -380,21 +468,43 @@ void Session::refreshView() {
 }
 
 void Session::closeCandidates() { candOpen_ = false; symMode_ = false; cand_.clear(); sel_ = 0; }
-void Session::openSymbols() { candOpen_ = true; symMode_ = true; sel_ = 0; cand_.clear(); }
+void Session::closePanel() { if (candOpen_) { closeCandidates(); refreshView(); } }
+
+// ---- 全頁符號表 ----
+void Session::openSymbols() { candOpen_ = true; symMode_ = true; sel_ = 0; symCat_ = 0; cand_.clear(); }
+void Session::symbolCategory(int c) { if (!candOpen_ || !symMode_) return; const int n = int(symCats().size()); symCat_ = (c % n + n) % n; sel_ = 0; refreshView(); }
+void Session::symbolMove(int vk) {
+  const int total = int(symText(symCat_).size());
+  if (vk == VK_LEFT_) sel_ = (sel_ + total - 1) % total;
+  else if (vk == VK_RIGHT_) sel_ = (sel_ + 1) % total;
+  else {
+    const std::vector<SymRow> rows = symRows(symCat_); const int n = int(rows.size()); int at = 0; while (at + 1 < n && rows[size_t(at) + 1].start <= sel_) at++;
+    const int col = sel_ - rows[size_t(at)].start; at = (at + (vk == VK_UP_ ? n - 1 : 1)) % n; sel_ = rows[size_t(at)].start + std::min(col, rows[size_t(at)].count - 1);
+  }
+}
+void Session::symbolPick(int i, std::u16string* commit, bool keep) {
+  const std::u16string& t = symText(symCat_); if (i < 0 || i >= int(t.size())) return;
+  const bool comp = !keys_.empty(); const int cat = symCat_;
+  if (comp) { Key k; k.t = K_LIT; k.ch = t[size_t(i)]; typing_ = false; insertKey(k); closeCandidates(); update(); }
+  else { *commit += t[size_t(i)]; before_ += t[size_t(i)]; ctx_ = dec_.contextState(before_); rev_++; closeCandidates(); }      // 沒有在組字：直接送進文件
+  if (keep) { openSymbols(); symCat_ = cat; sel_ = i; }
+  refreshView();
+}
+void Session::expandCandidates(bool on) { if (candOpen_ && !symMode_) { candAll_ = on; refreshView(); } }
 
 void Session::openCandidates(int cell) {
   if (cell < 0 || cell >= int(cells_.size())) return;
   const Cell& z0 = cells_[size_t(cell)];
   if (keys_[size_t(z0.s)].t == K_LIT) {
     const char16_t cur = keys_[size_t(z0.s)].ch; const char16_t* v = variantsOf(cur); if (!v) return;
-    focus_ = cell; candOpen_ = true; symMode_ = false; sel_ = 0; cand_.clear();
+    focus_ = cell; candOpen_ = true; symMode_ = false; candAll_ = false; sel_ = 0; cand_.clear();
     std::u16string list; if (isMark(cur)) list = u"，。？！、；：";           // 句子的標點可以互換（自動補的「？」按 ↓ 就能改成「，」）
     for (; *v; v++) if (list.find(*v) == std::u16string::npos) list += *v;
     for (char16_t x : list) if (x != cur) { Candidate c; c.text = std::u16string(1, x); c.s = z0.s; c.e = z0.e; c.ends = {z0.e}; cand_.push_back(c); }
     if (cand_.empty()) closeCandidates();
     return;
   }
-  focus_ = cell; candOpen_ = true; symMode_ = false; sel_ = 0;
+  focus_ = cell; candOpen_ = true; symMode_ = false; sel_ = 0; candAll_ = cfg_->candFull;
   loadCandidates();
   if (cand_.empty()) closeCandidates();
 }
@@ -441,7 +551,8 @@ void Session::loadCandidates() {
   { size_t n = 0; for (auto& x : chars) { if (n >= 2) break; if (x.text != c.t && !have(cand_, x)) { cand_.push_back(x); n++; } } }          // 最可能的同音字排在跨到隔壁字的詞前面：「再試一次」的「再」按 ↓，第一個就是「在」
   size_t lim = cand_.size() + (single ? 2 : 3);
   for (auto& x : more) { if (cand_.size() >= lim) break; if (x.cost > 0.8f || x.score < -9.5f) continue; if (!have(cand_, x) && !unchanged(x)) cand_.push_back(x); }
-  // 3) 單字：目前的字放最後，讓第一個就是最可能想換成的字
+  // 3) 單字：讀音完全相同的先列完，再列聲調或發音相近的；目前的字放最後，讓第一個就是最可能想換成的字
+  if (chars.size() > size_t(per())) std::stable_partition(chars.begin() + per(), chars.end(), [&](const Candidate& x) { return sounds(x.s, x.e, x.text[0]); });
   std::vector<Candidate> cur;
   for (auto& x : chars) { if (!c.raw && x.text == c.t) cur.push_back(x); else if (!have(cand_, x)) cand_.push_back(x); }
   size_t at = std::min(cand_.size(), size_t(std::max(1, cfg_->perPage)) - 1);
@@ -450,10 +561,6 @@ void Session::loadCandidates() {
 }
 
 void Session::pick(int idx) {
-  if (symMode_) {
-    if (idx >= 0 && idx < int(sizeof(SYMBOLS) / sizeof(SYMBOLS[0]))) { Key k; k.t = K_LIT; k.ch = SYMBOLS[idx][0]; typing_ = false; insertKey(k); }
-    closeCandidates(); update(); return;
-  }
   if (idx < 0 || idx >= int(cand_.size())) return;
   Candidate c = cand_[size_t(idx)];
   if (keys_[size_t(c.s)].t == K_LIT) { keys_[size_t(c.s)].ch = c.text[0]; keys_[size_t(c.s)].aut = 0; rev_++; typing_ = false; if (cfg_->jumpEnd || fromEnd_) cur_ = int(keys_.size()); if (plan_.on) plan_.on = false; closeCandidates(); update(); return; }
@@ -471,11 +578,10 @@ void Session::pick(int idx) {
   closeCandidates(); update();
 }
 
-bool Session::selectCandidate(int i, std::u16string* commit) {
-  (void)commit;
+bool Session::selectCandidate(int i, std::u16string* commit, bool keep) {
   if (!candOpen_) return false;
-  int per = std::max(1, std::min(9, cfg_->perPage));
-  pick(sel_ / per * per + i);
+  if (symMode_) { symbolPick(i, commit, keep); return true; }
+  const int n = pageSize(); pick(sel_ / n * n + i);
   return true;
 }
 
@@ -532,21 +638,21 @@ void Session::learnPath(const std::vector<Word>& path) {
 
 std::u16string Session::takeAll(bool withGhost) {
   if (!withGhost && !keys_.empty() && keys_.back().aut && keys_.back().ch == u'，') { keys_.back().ch = u'。'; update(); }      // 句尾自動補的逗號改成句號
-  std::u16string t = fullText();
-  if (withGhost) t += ghost_;
+  std::u16string t = fullText(); const std::u16string typed = t; const bool phrase = withGhost && !phrase_.empty();
+  if (phrase) t = t.substr(0, t.size() - std::min(t.size(), phraseLen_)) + phrase_; else if (withGhost) t += ghost_;
   bool picked = false; for (const Pin& p : user_) picked = picked || p.hard;
   if (picked && u_ && cfg_->learn) {               // 使用者改過字：找出原本會選什麼，把那個偏好拿掉
     std::vector<Word> mine = path_; DecodeOptions o; o.spaceTone = 6.5f; dec_.decode(keys_, {}, ctx_, o); std::u16string prev = ctx_.w1 >= 0 && ctx_.w1 < m_.nWords() ? m_.word(ctx_.w1) : u"<s>";
     for (const Word& w : dec_.best()) { bool same = false; for (const Word& z : mine) same = same || (z.s == w.s && z.e == w.e && z.text == w.text); if (w.han() && !same) u_->unlearn(prev, w.text); prev = w.text; }
   }
-  log_.clear(); for (const Key& q : keys_) log_ += q.t == K_END ? "␣" : q.t == K_LIT ? (q.ch == ' ' ? "_" : toUtf8(std::u16string(1, q.ch))) : toUtf8(std::u16string(1, symChar(q))); log_ += " => " + toUtf8(t);
+  log_.clear(); for (const Key& q : keys_) log_ += q.t == K_END ? "␣" : q.t == K_LIT ? (q.ch == ' ' ? "_" : toUtf8(std::u16string(1, q.ch))) : toUtf8(std::u16string(1, symChar(q))); log_ += " => " + toUtf8(phrase ? typed + u"（常用語）" : t);
   learnPath(path_);
   // 以標點切成句子，記住常打的話
   std::u16string all = before_ + t; size_t start = before_.size();
-  while (start > 0 && !boundary(all[start - 1]) && before_.size() - start < 30) start--;
+  while (start > 0 && !boundaryAt(before_, start - 1) && before_.size() - start < 30) start--;
   std::u16string s;
   for (size_t i = start; i <= all.size(); i++) {
-    if (i == all.size() || boundary(all[i])) { if (u_ && cfg_->learn && i > before_.size()) u_->addSentence(s); s.clear(); }
+    if (i == all.size() || boundary(all[i])) { if (u_ && cfg_->learn && !phrase && i > before_.size()) u_->addSentence(s); s.clear(); }
     else s += all[i];
   }
   // 更新打字習慣
@@ -554,7 +660,7 @@ std::u16string Session::takeAll(bool withGhost) {
   if (toned + none > 0) style_ = 0.6f * style_ + 0.4f * float(toned) / float(toned + none);
   before_ = all.size() > 240 ? all.substr(all.size() - 240) : all;
   ctx_ = dec_.contextState(before_);
-  keys_.clear(); user_.clear(); cur_ = 0; typing_ = false; plan_ = Plan(); ghost_.clear(); idleGhost_.clear(); rev_++;
+  keys_.clear(); user_.clear(); cur_ = 0; typing_ = false; plan_ = Plan(); ghost_.clear(); phrase_.clear(); idleGhost_.clear(); rev_++;
   closeCandidates(); update();
   return t;
 }
@@ -562,7 +668,7 @@ std::u16string Session::takeAll(bool withGhost) {
 void Session::flush(std::u16string* commit) { if (!keys_.empty()) *commit += takeAll(false); idleGhost_.clear(); closeCandidates(); refreshView(); }
 
 void Session::reset() {
-  keys_.clear(); user_.clear(); cur_ = 0; typing_ = false; plan_ = Plan(); ghost_.clear(); idleGhost_.clear(); rev_++;
+  keys_.clear(); user_.clear(); cur_ = 0; typing_ = false; plan_ = Plan(); ghost_.clear(); phrase_.clear(); idleGhost_.clear(); rev_++;
   closeCandidates(); update();
 }
 
@@ -573,7 +679,7 @@ void Session::setBefore(const std::u16string& t) {
   ctx_ = dec_.contextState(before_); rev_++;
 }
 void Session::forgetContext() { if (keys_.empty()) { before_.clear(); ctx_ = LmState(); idleGhost_.clear(); refreshView(); } }
-void Session::dropGhost() { idleGhost_.clear(); ghost_.clear(); refreshView(); }
+void Session::dropGhost() { idleGhost_.clear(); ghost_.clear(); phrase_.clear(); refreshView(); }
 
 void Session::toggleMode(std::u16string* commit) { (void)commit; chinese_ = !chinese_; typing_ = false; closeCandidates(); idleGhost_.clear(); update(); }
 
@@ -617,28 +723,53 @@ bool Session::onKey(const KeyInput& k, std::u16string* commit) {
     return false;
   }
   const bool comp = !keys_.empty();
-  if (!comp && k.vk == VK_TAB_) {                     // 接受送出後的續寫
+  if (!comp && !candOpen_ && k.vk == VK_TAB_) {                     // 接受送出後的續寫
     *commit += idleGhost_; before_ += idleGhost_; ctx_ = dec_.contextState(before_); idleGhost_.clear(); rev_++; refreshView(); return true;
   }
   idleGhost_.clear();
   // ---- 選字窗 ----
-  if (candOpen_) {
-    if (symMode_ && !k.ctrl && k.ch > 0x20 && k.ch < 0x7F && !(k.ch >= '0' && k.ch <= '9') && !(k.ch >= 'a' && k.ch <= 'z') && !(k.ch >= 'A' && k.ch <= 'Z') && k.ch != '`') {   // `＋符號＝全形符號
+  if (symbolKey(k)) { if (candOpen_ && symMode_) closeCandidates(); else { typing_ = false; closeCandidates(); update(); openSymbols(); } refreshView(); return true; }      // 再按一次就關
+  if (candOpen_ && symMode_) {
+    if (!k.ctrl && k.ch > 0x20 && k.ch < 0x7F && !(k.ch >= '0' && k.ch <= '9') && !(k.ch >= 'a' && k.ch <= 'z') && !(k.ch >= 'A' && k.ch <= 'Z') && k.ch != '`') {   // `＋符號＝全形符號
       Key z; z.t = K_LIT; z.ch = fullPunct(k.ch)[0]; typing_ = false; closeCandidates(); insertKey(z); update(); trimLong(commit); return true; }
-    int per = std::max(1, std::min(9, cfg_->perPage));
-    int total = symMode_ ? int(sizeof(SYMBOLS) / sizeof(SYMBOLS[0])) : int(cand_.size());
-    if (k.ch >= '1' && k.ch <= '9' && !k.shift && !k.ctrl) { int i = sel_ / per * per + (k.ch - '1'); if (k.ch - '1' < per && i < total) pick(i); return true; }
+    if (k.ch >= '1' && k.ch <= '9' && !k.shift && !k.ctrl) { symbolCategory(k.ch - '1'); return true; }
+    switch (k.vk) {
+      case VK_LEFT_: case VK_RIGHT_: case VK_UP_: case VK_DOWN_: symbolMove(k.vk); refreshView(); return true;
+      case VK_TAB_: symbolCategory(symCat_ + (k.shift ? -1 : 1)); return true;
+      case VK_NEXT_: symbolCategory(symCat_ + 1); return true;
+      case VK_PRIOR_: symbolCategory(symCat_ - 1); return true;
+      case VK_HOME_: sel_ = 0; refreshView(); return true;
+      case VK_END_: sel_ = int(symText(symCat_).size()) - 1; refreshView(); return true;
+      case VK_RETURN_: case VK_SPACE_: symbolPick(sel_, commit, k.shift); trimLong(commit); return true;
+      case VK_ESC_: case VK_BACK_: case VK_DELETE_: closeCandidates(); refreshView(); return true;
+    }
+    closeCandidates();                               // 直接打字：收起符號表，這個鍵照常處理
+    if (!comp && (!chinese_ || k.caps) && k.ch >= 0x20 && k.ch < 0x7F) { *commit += k.ch; before_ += k.ch; ctx_ = dec_.contextState(before_); rev_++; refreshView(); return true; }
+    refreshView();
+  }
+  if (candOpen_) {
+    const int p = per(), n = pageSize(), total = int(cand_.size());
+    if (k.ch >= '1' && k.ch <= '9' && !k.shift && !k.ctrl) { const int d = k.ch - '1', i = sel_ / p * p + d; if (d < p && i < total) pick(i); return true; }
+    auto other = [&](int d) { int f = focus_ + d; while (f >= 0 && f < int(cells_.size()) && keys_[size_t(cells_[size_t(f)].s)].t == K_LIT) f += d; if (f >= 0 && f < int(cells_.size())) openCandidates(f); };
     switch (k.vk) {
       case VK_DOWN_: sel_ = (sel_ + 1) % total; refreshView(); return true;
       case VK_UP_: sel_ = (sel_ + total - 1) % total; refreshView(); return true;
-      case VK_SPACE_: case VK_NEXT_: sel_ = (sel_ / per + 1) * per; if (sel_ >= total) sel_ = 0; refreshView(); return true;
-      case VK_PRIOR_: sel_ = sel_ >= per ? (sel_ / per - 1) * per : (total - 1) / per * per; refreshView(); return true;
-      case VK_LEFT_: case VK_RIGHT_:
-        if (!symMode_) { int f = focus_ + (k.vk == VK_LEFT_ ? -1 : 1); while (f >= 0 && f < int(cells_.size()) && keys_[size_t(cells_[size_t(f)].s)].t == K_LIT) f += k.vk == VK_LEFT_ ? -1 : 1; if (f >= 0 && f < int(cells_.size())) openCandidates(f); }
-        refreshView(); return true;
+      case VK_SPACE_: sel_ = (sel_ / p + 1) * p; if (sel_ >= total) sel_ = 0; refreshView(); return true;                          // 下一欄（單排時就是下一頁）
+      case VK_NEXT_: sel_ = (sel_ / n + 1) * n; if (sel_ >= total) sel_ = 0; refreshView(); return true;
+      case VK_PRIOR_: sel_ = sel_ >= n ? (sel_ / n - 1) * n : (total - 1) / n * n; refreshView(); return true;
+      case VK_HOME_: sel_ = 0; refreshView(); return true;
+      case VK_END_: sel_ = total - 1; refreshView(); return true;
+      case VK_LEFT_: case VK_RIGHT_: {
+        const bool right = k.vk == VK_RIGHT_;
+        if (k.shift) other(right ? 1 : -1);                                       // Shift＋←→：換到隔壁的字
+        else if (!candAll_) { if (right) candAll_ = total > p; else other(-1); }  // →：展開全頁；←：換到前一個字
+        else if (right) { if (sel_ + p < total) sel_ += p; else if (sel_ / p < (total - 1) / p) sel_ = total - 1; else sel_ = sel_ % p; }
+        else if (sel_ >= p) sel_ -= p;
+        else if (!cfg_->candFull) candAll_ = false;                               // 最左欄再按 ←：收回單排
+        refreshView(); return true; }
+      case VK_TAB_: candAll_ = !candAll_ && total > p; refreshView(); return true;
       case VK_RETURN_: pick(sel_); return true;
       case VK_ESC_: case VK_BACK_: closeCandidates(); refreshView(); return true;
-      case VK_TAB_: return true;
     }
     closeCandidates();
   }

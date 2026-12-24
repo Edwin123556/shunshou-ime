@@ -14,7 +14,7 @@ static void tray(DWORD op) {
 static void notice(const wchar_t* title, const wchar_t* text) { NOTIFYICONDATAW n{}; n.cbSize = sizeof n; n.hWnd = g.main; n.uID = 1; n.uFlags = NIF_INFO; n.dwInfoFlags = NIIF_INFO; wcsncpy(n.szInfoTitle, title, 63); wcsncpy(n.szInfo, text, 255); Shell_NotifyIconW(NIM_MODIFY, &n); }
 static void menu() {
   HMENU m = CreatePopupMenu(); bool ai, learn, ghost; int ek; { std::lock_guard<std::recursive_mutex> l(g.mx); ai = g.cfg.engine != ENG_OFF; learn = g.cfg.s.learn; ghost = g.cfg.s.aiGhost || g.cfg.s.ghostLocal; ek = g.cfg.enKey & 3; }
-  AppendMenuW(m, MF_STRING, IDM_SETTINGS, L"設定…"); AppendMenuW(m, MF_STRING, IDM_TRYOUT, L"試打視窗"); AppendMenuW(m, MF_SEPARATOR, 0, nullptr); AppendMenuW(m, MF_STRING | (ai ? MF_CHECKED : 0), IDM_AI, L"AI 校正"); AppendMenuW(m, MF_STRING | (ghost ? MF_CHECKED : 0), IDM_GHOST, L"灰字預測（按 Tab 接受）"); AppendMenuW(m, MF_STRING | (learn ? MF_CHECKED : 0), IDM_LEARN, L"記住我的用字"); AppendMenuW(m, MF_STRING, IDM_COPY, L"複製最近打的注音（回報錯字用）"); AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(m, MF_STRING, IDM_SETTINGS, L"設定…"); AppendMenuW(m, MF_STRING, IDM_PHRASES, L"固定常用語（地址、電話…）"); AppendMenuW(m, MF_STRING, IDM_TRYOUT, L"試打視窗"); AppendMenuW(m, MF_SEPARATOR, 0, nullptr); AppendMenuW(m, MF_STRING | (ai ? MF_CHECKED : 0), IDM_AI, L"AI 校正"); AppendMenuW(m, MF_STRING | (ghost ? MF_CHECKED : 0), IDM_GHOST, L"灰字預測（按 Tab 接受）"); AppendMenuW(m, MF_STRING | (learn ? MF_CHECKED : 0), IDM_LEARN, L"記住我的用字"); AppendMenuW(m, MF_STRING, IDM_COPY, L"複製最近打的注音（回報錯字用）"); AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
   if (ek < 3) { AppendMenuW(m, MF_STRING | MF_GRAYED, 0, (std::wstring(L"修英文：打完按 ") + EN_KEYS[ek]).c_str()); AppendMenuW(m, MF_SEPARATOR, 0, nullptr); }
   AppendMenuW(m, MF_STRING, IDM_EXIT, L"結束（輸入法會暫停）");
   SetMenuDefaultItem(m, IDM_SETTINGS, FALSE); POINT p; GetCursorPos(&p); SetForegroundWindow(g.main); TrackPopupMenu(m, TPM_RIGHTBUTTON, p.x, p.y, 0, g.main, nullptr); PostMessageW(g.main, WM_NULL, 0, 0); DestroyMenu(m);
@@ -22,7 +22,7 @@ static void menu() {
 static void setPaused(DWORD v) { RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\ShunShou", L"Paused", REG_DWORD, &v, sizeof v); }
 static void command(int id) {
   switch (id) {
-    case IDM_SETTINGS: showSettings(nullptr); break; case IDM_TRYOUT: showTryout(false); break;
+    case IDM_SETTINGS: showSettings(nullptr); break; case IDM_PHRASES: showPhrases(nullptr); break; case IDM_TRYOUT: showTryout(false); break;
     case IDM_AI: { bool need; { std::lock_guard<std::recursive_mutex> l(g.mx); if (g.cfg.engine != ENG_OFF) { g.cfg.engine = ENG_OFF; need = false; } else { g.cfg.engine = ENG_AUTO; need = !aiEnabled(); if (need) g.cfg.engine = ENG_OFF; } } if (need) showSettings(nullptr); else { saveConfig(); aiReset(); } break; }
     case IDM_GHOST: { { std::lock_guard<std::recursive_mutex> l(g.mx); auto& s = g.cfg.s; const bool on = !(s.aiGhost || s.ghostLocal); s.aiGhost = s.ghostLocal = on; if (!on) s.afterCommit = false; } saveConfig(); break; }
     case IDM_LEARN: { { std::lock_guard<std::recursive_mutex> l(g.mx); g.cfg.s.learn = !g.cfg.s.learn; } saveConfig(); break; }
@@ -98,7 +98,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
   if (has(L"/disable")) { enableProfile(false); return 0; }
   if (has(L"/unpend")) return unpend();
   if (auto f = (BOOL(WINAPI*)(HANDLE))(void*)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetProcessDpiAwarenessContext")) f(HANDLE(-4));
-  int id = has(L"/settings") ? IDM_SETTINGS : has(L"/quit") ? IDM_EXIT : (has(L"/background") || has(L"/enable")) && !has(L"/firstrun") ? 0 : IDM_TRYOUT;
+  int id = has(L"/settings") ? IDM_SETTINGS : has(L"/phrases") ? IDM_PHRASES : has(L"/quit") ? IDM_EXIT : (has(L"/background") || has(L"/enable")) && !has(L"/firstrun") ? 0 : IDM_TRYOUT;
   if (id == IDM_EXIT) setPaused(1);
   HANDLE mx = CreateMutexW(nullptr, TRUE, L"Local\\ShunShouIME.Server");
   if (GetLastError() == ERROR_ALREADY_EXISTS) {                         // 已在執行：把指令交給它
@@ -124,7 +124,7 @@ run:
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED); INITCOMMONCONTROLSEX ic{sizeof ic, ICC_STANDARD_CLASSES}; InitCommonControlsEx(&ic);
   g.model.reset(new ss::Model); std::string err;
   if (!g.model->open(W2A(g.dir + L"\\model.dat").c_str(), &err)) { MessageBoxW(nullptr, (L"找不到或無法讀取詞庫檔 model.dat。\n請重新安裝順手注音。\n\n" + A2W(err)).c_str(), L"順手注音", MB_ICONERROR); return 1; }
-  touchModel(); g.user.reset(new ss::UserModel(*g.model)); loadConfig(); loadUser();
+  touchModel(); g.user.reset(new ss::UserModel(*g.model)); loadConfig(); loadPhrases(); loadUser();
   WNDCLASSW c{}; c.hInstance = inst; c.lpfnWndProc = proc; c.lpszClassName = L"ShunShouMain"; RegisterClassW(&c);
   g.main = CreateWindowExW(0, L"ShunShouMain", L"ShunShou", WS_OVERLAPPED, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr); if (!g.main) return 1;
   gTaskbar = RegisterWindowMessageW(L"TaskbarCreated"); uiInit(); ipcStart(); aiStart(); tray(NIM_ADD); if (!enRegister()) notice(L"英文修正的快捷鍵被其他程式用掉了", L"請到「設定」換一個，例如 Ctrl + Alt + G。");

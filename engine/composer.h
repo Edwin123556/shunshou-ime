@@ -10,7 +10,7 @@ namespace ss {
 
 struct Settings {
   Layout layout = LAYOUT_DACHEN;
-  int perPage = 9;
+  int perPage = 9; bool candFull = false;      // 每欄幾個字；選字時直接打開全頁
   bool ghostLocal = false;       // 本機灰字
   bool learn = true;
   bool jumpEnd = true;           // 選字後游標回句尾
@@ -23,6 +23,7 @@ struct Settings {
   bool autoPunct = true;         // 一句打完按空白：自動補標點
   bool msPunct = true;           // 標點打法和微軟注音相同：Shift＝半形、Ctrl＝全形；false＝Shift 直接出全形
   int maxLen = 48;               // 組字上限（字）
+  std::vector<std::pair<std::u16string, std::u16string>> phrases;      // 固定常用語：打出代號後按 Tab，換成整串內容
 };
 
 // 與 Windows VK 相同的數值
@@ -35,12 +36,13 @@ struct KeyInput {
   bool shift = false, ctrl = false, alt = false, caps = false, numpad = false;
 };
 
-enum GhostSrc : uint8_t { GHOST_NONE = 0, GHOST_LOCAL = 1, GHOST_HISTORY = 2, GHOST_AI = 3 };
+enum GhostSrc : uint8_t { GHOST_NONE = 0, GHOST_LOCAL = 1, GHOST_HISTORY = 2, GHOST_AI = 3, GHOST_PHRASE = 4 };
 enum Attr : uint8_t { AT_TEXT = 0, AT_RAW = 1, AT_AI = 2, AT_FOCUS = 3 };
 
 struct View {
   std::u16string preedit; int caret = 0; std::vector<uint8_t> attr;
-  bool candOpen = false; std::vector<std::u16string> cands; int candSel = 0, candPage = 0, candPages = 0;
+  bool candOpen = false; std::vector<std::u16string> cands; int candSel = 0, candPage = 0, candPages = 0, candRows = 0, candTotal = 0;      // candRows>0＝全頁（一欄 candRows 個，由上而下、再往右）
+  int symCat = -1, symSel = 0;   // 全頁符號表：目前分類（-1＝沒開）、選到第幾個
   std::vector<std::u16string> hints;
   std::u16string ghost; uint8_t ghostSrc = GHOST_NONE;
   bool chinese = true;
@@ -69,7 +71,8 @@ class Session {
   void reset();                                               // 丟棄組字
   void setBefore(const std::u16string& text);                 // 游標前文字（由應用程式取得）
   void forgetContext();
-  bool selectCandidate(int indexInPage, std::u16string* commit);
+  bool selectCandidate(int indexInPage, std::u16string* commit, bool keep = false);      // 滑鼠點選；keep＝選完不關（符號表）
+  void symbolCategory(int c); void expandCandidates(bool on); void closePanel();
   const View& view() const { return view_; }
   bool composing() const { return !keys_.empty(); }
   uint64_t rev() const { return rev_; }
@@ -113,13 +116,20 @@ class Session {
   void eraseKeys(int a, int b);
   void openCandidates(int cell);
   void openSymbols();
+  void symbolMove(int vk); void symbolPick(int i, std::u16string* commit, bool keep);
+  int per() const { return cfg_->perPage < 1 ? 1 : cfg_->perPage > 9 ? 9 : cfg_->perPage; }
+  int pageSize() const { return per() * (candAll_ ? 10 : 1); }
   void closeCandidates();
   void loadCandidates();
   void pick(int idx);
   std::u16string takeAll(bool withGhost);
   void learnPath(const std::vector<Word>& path);
   std::vector<Pin> planPins(size_t* used, bool* full) const;
-  void computeGhost();
+  bool historyGhost();                         // 常打的句子（含地址）
+  void localGhost();                           // 本機模型的續寫
+  void computePhrase();                        // 句尾是不是固定常用語的代號
+  std::vector<Pin> addressPins() const;        // 路名後面的「數字＋段巷弄號樓」
+  bool sounds(int s, int e, char16_t c) const; // 這幾個鍵可不可以唸成 c（沒打聲調就不看聲調）
   void computeHints();
   Key autoMark();                              // 依目前這一小句決定補「，」或「？」
   std::u16string punct(char16_t c) const;
@@ -148,8 +158,9 @@ class Session {
   Plan plan_; size_t planUsed_ = 0;
   std::u16string ghost_, idleGhost_; uint8_t ghostSrc_ = 0;
   std::vector<std::u16string> hints_;
+  std::u16string phrase_; size_t phraseLen_ = 0;   // 目前句尾代號對應的內容、代號字數
   // 選字
-  bool candOpen_ = false, symMode_ = false, fromEnd_ = false; int focus_ = 0, sel_ = 0;
+  bool candOpen_ = false, symMode_ = false, fromEnd_ = false, candAll_ = false; int focus_ = 0, sel_ = 0, symCat_ = 0;
   std::vector<Candidate> cand_;
   int loose_ = 0;                              // 目前組字中省略聲調的音節數
   float style_ = 1.f;                          // 1=都打聲調 0=都省略

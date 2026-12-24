@@ -42,3 +42,12 @@
 #define IDM_GHOST 2007
 #define IDC_ENKEY 1060
 #define IDR_ENWORDS 300
+#define IDD_PHR 210
+#define IDC_PHRASES 1070
+#define IDC_PLIST 1071
+#define IDC_PKEY 1072
+#define IDC_PTEXT 1073
+#define IDC_PADD 1074
+#define IDC_PDEL 1075
+#define IDM_PHRASES 2008
+#define IDC_CFULL 1076

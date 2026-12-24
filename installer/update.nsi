@@ -5,7 +5,7 @@ Unicode true
 !include WinVer.nsh
 !include LogicLib.nsh
 !include WordFunc.nsh
-!define VER "0.4.1"
+!define VER "0.4.2"
 !define BASE "Software\Microsoft\Windows\CurrentVersion\Uninstall\ShunShou"
 !define UK "Software\Microsoft\Windows\CurrentVersion\Uninstall\ShunShouUpdate"
 !define RUNK "Software\Microsoft\Windows\CurrentVersion\Run"
@@ -19,7 +19,7 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 SetCompressorDictSize 64
 BrandingText "順手注音 更新 ${VER}"
-VIProductVersion "0.4.1.0"
+VIProductVersion "0.4.2.0"
 VIAddVersionKey /LANG=1028 "ProductName" "順手注音"
 VIAddVersionKey /LANG=1028 "FileDescription" "順手注音 更新包（不需管理者權限）"
 VIAddVersionKey /LANG=1028 "FileVersion" "${VER}"
@@ -29,7 +29,7 @@ VIAddVersionKey /LANG=1028 "LegalCopyright" "MIT License"
 !define MUI_WELCOMEPAGE_TITLE "把順手注音更新到 ${VER}"
 !define MUI_WELCOMEPAGE_TEXT "不需要管理者權限，也不用重開機。$\r$\n$\r$\n新版會裝在你自己的使用者資料夾，原本安裝的版本留著當備援。設定、金鑰和學過的字都會保留。$\r$\n$\r$\n想退回原本的版本，到「設定 → 應用程式」移除「順手注音 更新」就好。$\r$\n$\r$\n如果公司規定軟體要由 IT 更新，請先問過 IT。"
 !define MUI_FINISHPAGE_TITLE "更新完成"
-!define MUI_FINISHPAGE_TEXT "可以直接繼續打字，不用重開機。$\r$\n$\r$\n如果某個程式突然打不出中文，把那個程式關掉重開就好。$\r$\n$\r$\n滑鼠移到右下角的順手注音圖示上，看到 ${VER} 就是新版。$\r$\n$\r$\n這一版新增修英文：打完英文按 Ctrl + Alt + E，會先給你看改完的樣子，再按 Tab 採用或 Esc 不要。"
+!define MUI_FINISHPAGE_TEXT "可以直接繼續打字，不用重開機。$\r$\n$\r$\n如果某個程式突然打不出中文，把那個程式關掉重開就好。$\r$\n$\r$\n滑鼠移到右下角的順手注音圖示上，看到 ${VER} 就是新版。$\r$\n$\r$\n這一版新增：選字時按 → 展開全頁；按 Ctrl + Alt + , 打開全頁符號表；打代號再按 Tab，就能帶出地址、電話等固定常用語。"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH

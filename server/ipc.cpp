@@ -33,7 +33,14 @@ void publish(const std::shared_ptr<Client>& c) {        // 呼叫者需持有 g.
   UiState u; u.v = c->s->view(); u.caret = c->caret; u.caretOk = c->caretState == 1; u.local = c->local; u.modeTip = c->modeTip;
   c->uiWait = 0;
   u.visible = c->focused && c->caretState != 0 && (c->s->composing() || u.v.candOpen || !u.v.ghost.empty() || c->modeTip != 0);
+  u.idle = !c->s->composing();
   g.ui = u; PostMessageW(g.main, WM_APP_UI, 0, 0);
+}
+// 滑鼠在選字窗或符號表上點選（畫面執行緒呼叫，需持有 g.mx）
+void clientPick(const std::shared_ptr<Client>& c, int i, bool keep) {
+  std::u16string t; if (!c->s->selectCandidate(i, &t, keep)) return;
+  if (c->local) tryoutInsert(U2W(t)); else c->pend += t;
+  c->seq++; publish(c);
 }
 
 static void scheduleAi(const std::shared_ptr<Client>& c, bool committed) {
@@ -61,7 +68,7 @@ Reply clientKey(const std::shared_ptr<Client>& c, const ss::KeyInput& k) {
   Reply r; std::lock_guard<std::recursive_mutex> l(g.mx);
   g.active = c; c->focused = true; c->modeTip = 0; touchModel();
   if (enComposing(c, k)) { r.eaten = true; c->seq++; if (c->local) publish(c); else { c->uiWait = GetTickCount64(); PostMessageW(g.main, WM_APP_WAIT, 0, 0); } return r; }      // 英文修正的預覽
-  const bool was = c->s->composing();
+  const bool was = c->s->composing(), panelWas = c->s->view().candOpen;
   bool noGhost = c->s->composing() && c->s->view().ghost.empty() && !c->s->view().candOpen;
   r.eaten = c->s->onKey(k, &r.commit);
   c->seq++;
@@ -71,7 +78,9 @@ Reply clientKey(const std::shared_ptr<Client>& c, const ss::KeyInput& k) {
   if (k.vk == VK_TAB && noGhost && c->s->composing() && aiEnabled() && !c->noAi && !c->priv) { c->aiForce = true; c->aiDue = GetTickCount64(); aiKick(); }   // 手動要求預測
   if (!was) c->aiCells = 0;
   if (!was && c->s->composing() && !c->local) c->caretState = 0;      // 新的組字：等拿到位置再顯示，避免閃在舊位置
-  if (c->local || (!c->s->composing() && c->s->view().ghost.empty())) publish(c);
+  const bool panel = c->s->view().candOpen;
+  if (!was && !panelWas && panel && !c->s->composing() && !c->local) c->caretState = 0;      // 沒在組字時打開符號表：同樣等位置
+  if (c->local || (!c->s->composing() && c->s->view().ghost.empty() && !panel)) publish(c);
   else { c->uiWait = GetTickCount64(); PostMessageW(g.main, WM_APP_WAIT, 0, 0); }        // 等 SC_CARET 一起更新
   return r;
 }
@@ -79,7 +88,7 @@ void clientToggle(const std::shared_ptr<Client>& c, std::u16string* commit) {
   std::lock_guard<std::recursive_mutex> l(g.mx); g.active = c; c->focused = true; c->s->toggleMode(commit); c->seq++; c->modeTip = GetTickCount64(); if (c->local) publish(c); else { c->uiWait = GetTickCount64(); PostMessageW(g.main, WM_APP_WAIT, 0, 0); }
 }
 void clientFocus(const std::shared_ptr<Client>& c, bool in) {
-  std::lock_guard<std::recursive_mutex> l(g.mx); c->focused = in;
+  std::lock_guard<std::recursive_mutex> l(g.mx); c->focused = in; c->pend.clear(); if (!c->s->composing()) c->s->closePanel();
   if (in) { touchModel(); g.active = c; c->caretState = 0; publish(c); }
   else { c->aiDue = 0; c->modeTip = 0; c->s->dropGhost(); if (g.active.lock() == c) { g.ui = UiState(); PostMessageW(g.main, WM_APP_UI, 0, 0); } }
 }
@@ -93,7 +102,7 @@ static bool answer(HANDLE h, const std::shared_ptr<Client>& c, bool eaten, const
   uint8_t* o = buf.data() + sizeof(SsResp);
   { std::lock_guard<std::recursive_mutex> l(g.mx);
     const ss::View& v = c->s->view();
-    p->flags = uint16_t((eaten ? RF_EATEN : 0) | (c->s->chinese() ? RF_CHINESE : 0) | (c->s->composing() ? RF_COMPOSING : 0) | (changed ? RF_CHANGED : 0) | ((v.candOpen || (c->s->composing() && (c->aiDue || c->inflight > 0 || enActive(c)))) ? RF_POLL : 0));
+    p->flags = uint16_t((eaten ? RF_EATEN : 0) | (c->s->chinese() ? RF_CHINESE : 0) | (c->s->composing() ? RF_COMPOSING : 0) | (changed ? RF_CHANGED : 0) | (v.candOpen ? RF_PANEL : 0) | ((v.candOpen || (c->s->composing() && (c->aiDue || c->inflight > 0 || enActive(c)))) ? RF_POLL : 0));
     p->seq = c->seq; p->caret = v.caret;
     size_t n = std::min(commit.size(), size_t(SS_MAXTEXT)); p->commitLen = uint32_t(n); memcpy(o, commit.data(), n * 2); o += n * 2;
     if (withView) { size_t m = std::min(v.preedit.size(), size_t(SS_MAXTEXT)); p->preLen = uint32_t(m); memcpy(o, v.preedit.data(), m * 2); o += m * 2; memcpy(o, v.attr.data(), m); o += m; c->sentSeq = c->seq; }
@@ -120,12 +129,12 @@ static DWORD WINAPI serve(void* arg) {
     bool ok = true;
     switch (r.cmd) {
       case SC_TEST: { bool e; { std::lock_guard<std::recursive_mutex> l(g.mx); e = c->s->wouldEat(keyOf(r)); } ok = answer(h, c, e, u"", false, false); break; }
-      case SC_KEY: { Reply p = clientKey(c, keyOf(r)); ok = answer(h, c, p.eaten, p.commit, true, true); break; }
+      case SC_KEY: { std::u16string t; { std::lock_guard<std::recursive_mutex> l(g.mx); t.swap(c->pend); } Reply p = clientKey(c, keyOf(r)); p.commit = t + p.commit; ok = answer(h, c, p.eaten, p.commit, true, true); break; }
       case SC_TOGGLE: { std::u16string t; clientToggle(c, &t); ok = answer(h, c, true, t, true, true); break; }
       case SC_FOCUS: clientFocus(c, r.a != 0); ok = answer(h, c, false, u"", true, false); break;
       case SC_CARET: { RECT q{r.rc[0], r.rc[1], r.rc[2], r.rc[3]}; clientCaret(c, q, r.a != 0); ok = answer(h, c, false, u"", false, false); break; }
       case SC_BEFORE: { std::u16string t((const char16_t*)(buf.data() + sizeof(SsReq)), r.textLen); { std::lock_guard<std::recursive_mutex> l(g.mx); c->s->setBefore(t); c->priv = (r.a & 1) != 0; } ok = answer(h, c, false, u"", false, false); break; }
-      case SC_POLL: { bool ch; { std::lock_guard<std::recursive_mutex> l(g.mx); ch = c->seq != c->sentSeq; } ok = answer(h, c, false, u"", ch, ch); break; }
+      case SC_POLL: { bool ch; std::u16string t; { std::lock_guard<std::recursive_mutex> l(g.mx); ch = c->seq != c->sentSeq; if (ch) t.swap(c->pend); } ok = answer(h, c, false, t, ch, ch); break; }
       case SC_FLUSH: { std::u16string t; { std::lock_guard<std::recursive_mutex> l(g.mx); c->s->flush(&t); logRecent(c); c->seq++; c->aiDue = 0; publish(c); } ok = answer(h, c, true, t, true, true); break; }
       case SC_TERMINATED: { std::u16string t; { std::lock_guard<std::recursive_mutex> l(g.mx); c->s->flush(&t); logRecent(c); c->seq++; c->aiDue = 0; publish(c); } ok = answer(h, c, false, u"", true, true); break; }
       case SC_HIDE: { { std::lock_guard<std::recursive_mutex> l(g.mx); c->s->dropGhost(); publish(c); } ok = answer(h, c, false, u"", false, false); break; }

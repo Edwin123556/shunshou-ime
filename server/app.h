@@ -16,8 +16,8 @@
 #include "../engine/ai_text.h"
 #include "../engine/composer.h"
 
-#define APP_VERSION L"0.4.1"
-#define APP_VERSION_A "0.4.1"
+#define APP_VERSION L"0.4.2"
+#define APP_VERSION_A "0.4.2"
 
 inline std::u16string W2U(const std::wstring& w) { return std::u16string(reinterpret_cast<const char16_t*>(w.data()), w.size()); }
 inline std::wstring U2W(const std::u16string& u) { return std::wstring(reinterpret_cast<const wchar_t*>(u.data()), u.size()); }
@@ -46,14 +46,15 @@ struct Usage { std::string month, day; double usd = 0; long claudeCalls = 0, gem
 struct Client {
   std::unique_ptr<ss::Session> s;
   RECT caret{}; int caretState = 0; /* 0 未知 1 正確 2 取不到 */ bool focused = false, local = false, priv = false; ULONGLONG uiWait = 0;
-  uint32_t seq = 1, sentSeq = 0;
+  uint32_t seq = 1, sentSeq = 0; std::u16string pend;      // pend：滑鼠點選的符號，等輸入法下次來取
+ 
   std::wstring exe; bool noAi = false;
   uint64_t aiRev = 0; ULONGLONG aiDue = 0, aiAsk = 0; int aiCells = 0; int inflight = 0; bool aiForce = false;
   ULONGLONG modeTip = 0;
 };
 
 struct UiState {
-  bool visible = false, caretOk = false; RECT caret{}; ss::View v; ULONGLONG modeTip = 0; bool local = false;
+  bool visible = false, caretOk = false, idle = false; RECT caret{}; ss::View v; ULONGLONG modeTip = 0; bool local = false;
 };
 
 struct App {
@@ -79,7 +80,7 @@ extern App g;
 
 // config.cpp
 bool loadConfig(); bool saveConfig(); void loadUser(); void saveUser(bool force); void saveUsage();
-std::string dpapi(const std::string& in, bool protect); bool writeFile(const std::wstring& p, const std::string& d); bool readFile(const std::wstring& p, std::string* d);
+std::string dpapi(const std::string& in, bool protect); void loadPhrases(); bool savePhrases(); void showPhrases(HWND parent); bool writeFile(const std::wstring& p, const std::string& d); bool readFile(const std::wstring& p, std::string* d);
 // ipc.cpp
 void ipcStart(); void ipcStop(); void touchModel();
 struct Reply { bool eaten = false; std::u16string commit; };
@@ -117,4 +118,4 @@ bool enActive(const std::shared_ptr<Client>& c);
 extern const wchar_t* EN_KEYS[4];
 // settings.cpp / tryout.cpp
 void showSettings(HWND parent); void showTryout(bool first); bool tryoutMessage(MSG* m);
-HWND tryoutWindow(); std::wstring tryoutLine(RECT* at); bool tryoutReplace(const std::wstring& was, const std::wstring& now);
+HWND tryoutWindow(); std::wstring tryoutLine(RECT* at); void tryoutInsert(const std::wstring& t); void clientPick(const std::shared_ptr<Client>& c, int i, bool keep); bool tryoutReplace(const std::wstring& was, const std::wstring& now);

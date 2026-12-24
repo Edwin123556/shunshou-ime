@@ -111,12 +111,15 @@ class EnumAttr : public SsEnumDispAttr {
 };
 
 // ---------------- 輸入法主體 ----------------
+// Ctrl+Alt+逗號：全頁符號表 {5C0E2F7A-3B64-4E0C-9D41-7A6B1F2C8E93}
+static const GUID GUID_SYMBOL_KEY = {0x5c0e2f7a, 0x3b64, 0x4e0c, {0x9d, 0x41, 0x7a, 0x6b, 0x1f, 0x2c, 0x8e, 0x93}};
+static const TF_PRESERVEDKEY SYMBOL_KEY = {VK_OEM_COMMA, TF_MOD_CONTROL | TF_MOD_ALT};
 class Tip;
 static LRESULT CALLBACK wndProc(HWND, UINT, WPARAM, LPARAM);
 class Tip : public SsTextInputProcessorEx, public ITfThreadMgrEventSink, public ITfThreadFocusSink, public ITfKeyEventSink, public ITfCompositionSink, public SsDispAttrProvider, public ITfCompartmentEventSink, public SsTextLayoutSink, public SsLangBarItemButton, public ITfSource, public SsFnConfigure {
   LONG r_ = 1; ITfThreadMgr* tm_ = nullptr; TfClientId id_ = 0; DWORD ckTm_ = TF_INVALID_COOKIE, ckFocus_ = TF_INVALID_COOKIE, ckComp_ = TF_INVALID_COOKIE, ckLay_ = TF_INVALID_COOKIE; ITfContext* layCtx_ = nullptr;
   ITfComposition* comp_ = nullptr; ITfContext* ctx_ = nullptr; TfGuidAtom atom_[4] = {0, 0, 0, 0}; HWND wnd_ = nullptr; Pipe pipe_; Rsp* rsp_ = nullptr;
-  bool chinese_ = true, composing_ = false, dirty_ = true, shift_ = false, secure_ = false, password_ = false, keysOn_ = false, inFinish_ = false; ULONGLONG shiftAt_ = 0; ITfLangBarItemSink* lbSink_ = nullptr; bool lbAdded_ = false; RECT lastRc_; bool lastOk_ = false; int miss_ = 0; UINT gen_ = 0;
+  bool chinese_ = true, composing_ = false, panel_ = false, dirty_ = true, shift_ = false, secure_ = false, password_ = false, keysOn_ = false, inFinish_ = false; ULONGLONG shiftAt_ = 0; ITfLangBarItemSink* lbSink_ = nullptr; bool lbAdded_ = false; RECT lastRc_; bool lastOk_ = false; int miss_ = 0; UINT gen_ = 0;
  public:
   Tip() { InterlockedIncrement(&gRef); SetRectEmpty(&lastRc_); }
   virtual ~Tip() { delete rsp_; InterlockedDecrement(&gRef); }
@@ -139,7 +142,7 @@ class Tip : public SsTextInputProcessorEx, public ITfThreadMgrEventSink, public 
   STDMETHODIMP ActivateEx(ITfThreadMgr* t, TfClientId id, DWORD fl) override {
     tm_ = t; tm_->AddRef(); id_ = id; secure_ = (fl & TF_TMAE_SECUREMODE) != 0; if (!rsp_) rsp_ = new (std::nothrow) Rsp; if (!rsp_) return E_OUTOFMEMORY;
     ITfSource* s; if (SUCCEEDED(tm_->QueryInterface(IID_ITfSource, (void**)&s))) { s->AdviseSink(IID_ITfThreadMgrEventSink, static_cast<ITfThreadMgrEventSink*>(this), &ckTm_); s->AdviseSink(SS_IID_ThreadFocusSink, static_cast<ITfThreadFocusSink*>(this), &ckFocus_); s->Release(); }
-    ITfKeystrokeMgr* k; if (SUCCEEDED(tm_->QueryInterface(IID_ITfKeystrokeMgr, (void**)&k))) { keysOn_ = SUCCEEDED(k->AdviseKeyEventSink(id_, static_cast<ITfKeyEventSink*>(this), TRUE)); k->Release(); }
+    ITfKeystrokeMgr* k; if (SUCCEEDED(tm_->QueryInterface(IID_ITfKeystrokeMgr, (void**)&k))) { keysOn_ = SUCCEEDED(k->AdviseKeyEventSink(id_, static_cast<ITfKeyEventSink*>(this), TRUE)); k->PreserveKey(id_, GUID_SYMBOL_KEY, &SYMBOL_KEY, L"全頁符號表", 5); k->Release(); }
     ITfCategoryMgr* c = nullptr; if (SUCCEEDED(CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER, IID_ITfCategoryMgr, (void**)&c)) && c) { for (int i = 0; i < 4; i++) c->RegisterGUID(ATTR_GUID[i], &atom_[i]); c->Release(); }
     WNDCLASSW w; ZeroMemory(&w, sizeof w); w.lpfnWndProc = wndProc; w.hInstance = gInst; w.lpszClassName = L"ShunShouTipWnd"; RegisterClassW(&w);
     wnd_ = CreateWindowExW(0, L"ShunShouTipWnd", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, gInst, nullptr); if (wnd_) SetWindowLongPtrW(wnd_, GWLP_USERDATA, LONG_PTR(this));
@@ -158,7 +161,7 @@ class Tip : public SsTextInputProcessorEx, public ITfThreadMgrEventSink, public 
     ITfLangBarItemMgr* lm; if (lbAdded_ && SUCCEEDED(tm_->QueryInterface(SS_IID_LangBarItemMgr, (void**)&lm)) && lm) { lm->RemoveItem(static_cast<SsLangBarItemButton*>(this)); lm->Release(); lbAdded_ = false; }
     rel(lbSink_);
     if (ITfCompartment* q = openComp()) { ITfSource* z; if (ckComp_ != TF_INVALID_COOKIE && SUCCEEDED(q->QueryInterface(IID_ITfSource, (void**)&z))) { z->UnadviseSink(ckComp_); z->Release(); } ckComp_ = TF_INVALID_COOKIE; q->Release(); }
-    ITfKeystrokeMgr* k; if (keysOn_ && SUCCEEDED(tm_->QueryInterface(IID_ITfKeystrokeMgr, (void**)&k))) { k->UnadviseKeyEventSink(id_); k->Release(); keysOn_ = false; }
+    ITfKeystrokeMgr* k; if (keysOn_ && SUCCEEDED(tm_->QueryInterface(IID_ITfKeystrokeMgr, (void**)&k))) { k->UnpreserveKey(GUID_SYMBOL_KEY, &SYMBOL_KEY); k->UnadviseKeyEventSink(id_); k->Release(); keysOn_ = false; }
     ITfSource* s; if (SUCCEEDED(tm_->QueryInterface(IID_ITfSource, (void**)&s))) { if (ckTm_ != TF_INVALID_COOKIE) s->UnadviseSink(ckTm_); if (ckFocus_ != TF_INVALID_COOKIE) s->UnadviseSink(ckFocus_); ckTm_ = ckFocus_ = TF_INVALID_COOKIE; s->Release(); }
     rel(comp_); rel(ctx_); pipe_.close(); rel(tm_); id_ = 0; composing_ = false; Release(); return S_OK;
   }
@@ -171,7 +174,7 @@ class Tip : public SsTextInputProcessorEx, public ITfThreadMgrEventSink, public 
     if (ITfCompartment* c = openComp()) { VARIANT v; VariantInit(&v); if (c->GetValue(&v) == S_OK && v.vt == VT_I4 && (v.lVal != 0) != chinese_) toggle(); c->Release(); } return S_OK;
   }
   // 換了一條連線（背景程式重新啟動過、或太久沒回應）：先前組字的文字留在文件裡，別被新的內容蓋掉
-  void lost() { if (comp_) endOnly(); composing_ = false; dirty_ = true; }
+  void lost() { if (comp_) endOnly(); composing_ = panel_ = false; dirty_ = true; }
   void sync() { if (gen_ != pipe_.gen()) { gen_ = pipe_.gen(); lost(); } }
   void toggle() {
     if (!pipe_.connect(true)) return;
@@ -182,9 +185,9 @@ class Tip : public SsTextInputProcessorEx, public ITfThreadMgrEventSink, public 
 
   // ---- 焦點 ----
   STDMETHODIMP OnInitDocumentMgr(ITfDocumentMgr*) override { return S_OK; } STDMETHODIMP OnUninitDocumentMgr(ITfDocumentMgr*) override { return S_OK; } STDMETHODIMP OnPushContext(ITfContext*) override { return S_OK; } STDMETHODIMP OnPopContext(ITfContext*) override { return S_OK; }
-  STDMETHODIMP OnSetFocus(ITfDocumentMgr* now, ITfDocumentMgr*) override { finish(); dirty_ = true; password_ = false; lastOk_ = false; miss_ = 0; if (pipe_.ok()) pipe_.call(SC_FOCUS, now ? 1 : 0, 0, 0, nullptr, nullptr, 0, nullptr); return S_OK; }
+  STDMETHODIMP OnSetFocus(ITfDocumentMgr* now, ITfDocumentMgr*) override { finish(); panel_ = false; dirty_ = true; password_ = false; lastOk_ = false; miss_ = 0; if (pipe_.ok()) pipe_.call(SC_FOCUS, now ? 1 : 0, 0, 0, nullptr, nullptr, 0, nullptr); return S_OK; }
   STDMETHODIMP OnSetThreadFocus() override { dirty_ = true; password_ = false; if (!secure_) pipe_.connect(true); return S_OK; }
-  STDMETHODIMP OnKillThreadFocus() override { shift_ = false; finish(); if (wnd_) KillTimer(wnd_, 1); if (pipe_.ok()) pipe_.call(SC_FOCUS, 0, 0, 0, nullptr, nullptr, 0, nullptr); return S_OK; }
+  STDMETHODIMP OnKillThreadFocus() override { shift_ = false; finish(); panel_ = false; if (wnd_) KillTimer(wnd_, 1); if (pipe_.ok()) pipe_.call(SC_FOCUS, 0, 0, 0, nullptr, nullptr, 0, nullptr); return S_OK; }
   STDMETHODIMP OnSetFocus(BOOL) override { return S_OK; }
 
   // 結束目前組字：把已轉換的文字留在文件裡
@@ -212,7 +215,8 @@ class Tip : public SsTextInputProcessorEx, public ITfThreadMgrEventSink, public 
     if (w == VK_SHIFT) { if (!(l & 0x40000000)) { shift_ = true; shiftAt_ = GetTickCount64(); } return S_OK; }
     shift_ = false;
     if (w == VK_CONTROL || w == VK_MENU || w == VK_LWIN || w == VK_RWIN || w == VK_CAPITAL || w == VK_PROCESSKEY || w == VK_PACKET) return S_OK;
-    if (!composing_ && !chinese_) { dirty_ = true; return S_OK; }                       // 英文模式且未組字：完全不打擾
+    const bool sym = w == VK_OEM_COMMA && GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_MENU) < 0;      // Ctrl+Alt+逗號：全頁符號表，英文模式也能用
+    if (!composing_ && !chinese_ && !panel_ && !sym) { dirty_ = true; return S_OK; }      // 英文模式且未組字：完全不打擾
     if (blocked(c) || password_) return S_OK;
     if (!pipe_.ready()) { lost(); return S_OK; }
     sync(); UINT ch, fl; keyOf(w, &ch, &fl);
@@ -220,7 +224,7 @@ class Tip : public SsTextInputProcessorEx, public ITfThreadMgrEventSink, public 
       const bool late = pipe_.late(); lost(); if (late || !pipe_.ready()) return S_OK;
       sync(); if (!pipe_.call(SC_TEST, UINT(w), ch, fl, nullptr, nullptr, 0, rsp_)) return S_OK;                      // 背景程式剛重新啟動過：接上新的，這個鍵照樣處理
     }
-    chinese_ = (rsp_->flags & RF_CHINESE) != 0; *e = (rsp_->flags & RF_EATEN) != 0;
+    chinese_ = (rsp_->flags & RF_CHINESE) != 0; panel_ = (rsp_->flags & RF_PANEL) != 0; *e = (rsp_->flags & RF_EATEN) != 0;
     if (*e && !composing_ && !checkContext(c)) *e = FALSE;                                 // 密碼欄
     if (!*e) { dirty_ = true; if (!composing_) pipe_.call(SC_HIDE, 0, 0, 0, nullptr, nullptr, 0, nullptr); }
     return S_OK;
@@ -233,7 +237,7 @@ class Tip : public SsTextInputProcessorEx, public ITfThreadMgrEventSink, public 
   }
   STDMETHODIMP OnTestKeyUp(ITfContext* c, WPARAM w, LPARAM, BOOL* e) override { *e = FALSE; if (w == VK_SHIFT && shift_) { shift_ = false; if (GetTickCount64() - shiftAt_ < 600 && GetKeyState(VK_CONTROL) >= 0 && GetKeyState(VK_MENU) >= 0 && GetKeyState(VK_LBUTTON) >= 0 && !blocked(c)) toggle(); } return S_OK; }
   STDMETHODIMP OnKeyUp(ITfContext* c, WPARAM w, LPARAM l, BOOL* e) override { return OnTestKeyUp(c, w, l, e); }
-  STDMETHODIMP OnPreservedKey(ITfContext*, REFGUID, BOOL* e) override { *e = FALSE; return S_OK; }
+  STDMETHODIMP OnPreservedKey(ITfContext* c, REFGUID g, BOOL* e) override { *e = FALSE; return g == GUID_SYMBOL_KEY && c ? OnKeyDown(c, VK_OEM_COMMA, 1, e) : S_OK; }
 
   // ---- 組字 ----
   bool checkContext(ITfContext* c);              // 讀游標前文字、檢查是否密碼欄；false＝不可輸入
@@ -295,7 +299,7 @@ static HRESULT session(ITfContext* c, TfClientId id, Edit* e, bool write) {
   return FAILED(rq) ? rq : hr;
 }
 void Tip::apply(ITfContext* c) {
-  chinese_ = (rsp_->flags & RF_CHINESE) != 0; composing_ = (rsp_->flags & RF_COMPOSING) != 0; bool poll = (rsp_->flags & RF_POLL) != 0;
+  chinese_ = (rsp_->flags & RF_CHINESE) != 0; composing_ = (rsp_->flags & RF_COMPOSING) != 0; panel_ = (rsp_->flags & RF_PANEL) != 0; bool poll = (rsp_->flags & RF_POLL) != 0;
   if (c && (rsp_->nc || rsp_->np || comp_)) { Edit* e = new (std::nothrow) Edit(Edit::WRITE, this, comp_ && ctx_ ? ctx_ : c); if (e) { if (e->load(rsp_)) session(e->c, id_, e, true); e->Release(); } }
   else if (c) caretOnly(c);                                        // 只有灰字或模式提示：仍需位置
   if (wnd_) { if (poll) SetTimer(wnd_, 1, 45, nullptr); else KillTimer(wnd_, 1); }

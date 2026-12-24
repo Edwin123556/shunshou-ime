@@ -35,6 +35,11 @@ static int choose(bool force) {
   switch (g.cfg.engine) { case ENG_AUTO: if (usable(0, force)) return 0; if (usable(1, force)) return 1; return -1; case ENG_CLAUDE: return usable(0, force) ? 0 : -1; case ENG_GEMINI: return usable(1, force) ? 1 : -1; case ENG_LOCAL: return usable(2, force) ? 2 : -1; }
   return -1;
 }
+// Gemini 今天的次數用完，而且沒有別的引擎可用：明天才會恢復，不是等幾秒就好。呼叫者持鎖
+static std::string dayOver() {
+  const Config& c = g.cfg; const bool only = c.engine == ENG_GEMINI || (c.engine == ENG_AUTO && !c.geminiKey.empty() && (c.claudeKey.empty() || g.use.usd >= c.capUsd));
+  return only && g.use.day == today(false) && g.use.geminiCalls >= c.geminiDay ? "Gemini 今天的 " + std::to_string(c.geminiDay) + " 次已經用完，明天會自動恢復（打字不受影響）" : "";
+}
 double aiMedian() { std::lock_guard<std::recursive_mutex> l(g.mx); if (g.lat.empty()) return 0; std::vector<double> v(g.lat.begin(), g.lat.end()); std::nth_element(v.begin(), v.begin() + long(v.size() / 2), v.end()); return v[v.size() / 2]; }
 
 struct Call { std::shared_ptr<Client> c; ss::AiRequest r; ss::AiStream* st; ULONGLONG lastApply; };
@@ -103,7 +108,8 @@ void aiReset() { std::lock_guard<std::recursive_mutex> l(g.mx); for (Gate& q : g
 std::wstring aiStatus() {
   std::lock_guard<std::recursive_mutex> l(g.mx); wchar_t b[256];
   if (!aiEnabled()) return L"AI：未啟用（離線選字）";
-  if (g.use.usd >= g.cfg.capUsd && g.cfg.engine != ENG_GEMINI && g.cfg.engine != ENG_LOCAL) { swprintf(b, 256, L"AI：Claude 已達本月上限 $%.2f", g.cfg.capUsd); return b; }
+  if (!dayOver().empty()) return L"AI：" + A2W(dayOver());
+  if (g.use.usd >= g.cfg.capUsd && g.cfg.engine != ENG_GEMINI && g.cfg.engine != ENG_LOCAL && (g.cfg.engine == ENG_CLAUDE || !g.cfg.claudeKey.empty())) { swprintf(b, 256, L"AI：Claude 已達本月上限 $%.2f", g.cfg.capUsd); return b; }
   if (!g.lastErr.empty()) return L"AI 錯誤：" + A2W(g.lastErr).substr(0, 90);
   double m = aiMedian();
   if (m > 0) swprintf(b, 256, L"AI：%ls　回應中位數 %.2f 秒　本月 $%.3f", A2W(g.lastEngine).c_str(), m, g.use.usd); else swprintf(b, 256, L"AI：已啟用　本月 $%.3f", g.use.usd);
@@ -154,7 +160,7 @@ bool aiEnglish(const std::u16string& text, std::u16string* fixed, std::u16string
   int k; Target t; const ss::EnText e = ss::enText(text, &dict()); std::string first, second;
   auto book = [&] { gate[k].hist.push_back(GetTickCount64()); if (k == 1) g.use.geminiCalls++; };
   { std::lock_guard<std::recursive_mutex> l(g.mx); if (!aiReady(err)) return false;
-    k = choose(true); if (k < 0) { *err = g.cfg.engine != ENG_GEMINI && g.cfg.engine != ENG_LOCAL && g.use.usd >= g.cfg.capUsd ? "AI 已到本月花費上限，可以到「設定」調整" : !g.lastErr.empty() ? "AI 暫時不能用：" + g.lastErr : "AI 忙線中，請過幾秒再試"; return false; }
+    k = choose(true); if (k < 0) { *err = !dayOver().empty() ? dayOver() : g.cfg.engine != ENG_GEMINI && g.cfg.engine != ENG_LOCAL && g.use.usd >= g.cfg.capUsd ? "AI 已到本月花費上限，可以到「設定」調整" : !g.lastErr.empty() ? "AI 暫時不能用：" + g.lastErr : "AI 忙線中，請過幾秒再試"; return false; }
     book(); t = target(g.cfg, ss::AiKind(k)); }
   if (!enCall(k, t, ss::enBody(t.kind, t.model, e), &first, err) || !ss::enParse(first, e, fixed, zh, err)) return false;
   // 還留著字典裡沒有的字：指給它看，請它再看一次。它看過兩次仍保留的（名稱、術語），之後就不再為了它多問

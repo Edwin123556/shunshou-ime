@@ -6,8 +6,8 @@
 113 ICON "../assets/zh_b.ico"
 114 ICON "../assets/en_b.ico"
 1 VERSIONINFO
-FILEVERSION 0,4,1,0
-PRODUCTVERSION 0,4,1,0
+FILEVERSION 0,4,2,0
+PRODUCTVERSION 0,4,2,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -15,8 +15,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "順手注音輸入法"
       VALUE "ProductName", "順手注音"
-      VALUE "FileVersion", "0.4.1"
-      VALUE "ProductVersion", "0.4.1"
+      VALUE "FileVersion", "0.4.2"
+      VALUE "ProductVersion", "0.4.2"
       VALUE "OriginalFilename", "ShunShouTip.dll"
     END
   END

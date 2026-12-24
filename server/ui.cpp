@@ -1,4 +1,5 @@
 #include "app.h"
+#include "../engine/symbols.h"
 #include <objidl.h>
 #include <algorithm>
 #include <cmath>
@@ -8,7 +9,7 @@ using namespace Gdiplus;
 
 static HWND gGhost, gPanel, gEn; static ULONG_PTR gTok; static RECT gEnHit[2]; static bool gEnOn = false, gEnAsk = false; static UINT(WINAPI* pDpiMon)(HMONITOR, int, UINT*, UINT*);
 static const wchar_t* FONT = L"Microsoft JhengHei UI";
-static std::vector<RECT> gRows;                     // 候選列點擊區
+static std::vector<RECT> gRows, gTabs;              // 點擊區：候選字或符號；分類標籤（選字窗則是「全部」）
 static COLORREF gBg = CLR_INVALID; static ULONGLONG gBgAt = 0; static RECT gBgRc{};
 
 static LRESULT CALLBACK panelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -16,7 +17,9 @@ static LRESULT CALLBACK panelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
   if (m == WM_LBUTTONDOWN) {
     POINT p{short(LOWORD(l)), short(HIWORD(l))};
     if (h == gEn) { if (!gEnAsk) PostMessageW(g.main, WM_APP_EN, 2, 0); for (int i = 0; i < 2; i++) if (gEnAsk && PtInRect(&gEnHit[i], p)) PostMessageW(g.main, WM_APP_EN, WPARAM(i + 1), 0); return 0; }
-    for (size_t i = 0; i < gRows.size(); i++) if (PtInRect(&gRows[i], p)) { std::lock_guard<std::recursive_mutex> k(g.mx); auto c = g.active.lock(); if (c) { std::u16string t; c->s->selectCandidate(int(i), &t); c->seq++; publish(c); } break; }
+    std::lock_guard<std::recursive_mutex> k(g.mx); auto c = g.active.lock(); if (!c) return 0;
+    for (size_t i = 0; i < gTabs.size(); i++) if (PtInRect(&gTabs[i], p)) { if (c->s->view().symCat >= 0) c->s->symbolCategory(int(i)); else c->s->expandCandidates(!c->s->view().candRows); c->seq++; publish(c); return 0; }
+    for (size_t i = 0; i < gRows.size(); i++) if (PtInRect(&gRows[i], p)) { clientPick(c, int(i), GetKeyState(VK_SHIFT) < 0); break; }
     return 0;
   }
   return DefWindowProcW(h, m, w, l);
@@ -82,16 +85,43 @@ static void drawPanel(const UiState& u, bool ghostBelow) {
   POINT pt{u.caret.left, u.caret.bottom}; double k = dpiAt(pt); float fs = float(g.cfg.fontPx * k); bool dark = darkMode();
   Color bg = dark ? Color(255, 43, 43, 46) : Color(255, 252, 252, 253), fg = dark ? Color(255, 238, 238, 238) : Color(255, 28, 28, 30), sub = dark ? Color(255, 160, 160, 165) : Color(255, 120, 120, 126), line = dark ? Color(255, 80, 80, 84) : Color(255, 208, 208, 214), sel = dark ? Color(255, 62, 78, 112) : Color(255, 218, 230, 252);
   FontFamily fam(FONT); const FontFamily* ff = fam.IsAvailable() ? &fam : FontFamily::GenericSansSerif(); Font f(ff, fs, FontStyleRegular, UnitPixel), sf(ff, fs * 0.7f, FontStyleRegular, UnitPixel);
-  gRows.clear(); MONITORINFO mi{}; mi.cbSize = sizeof mi; GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mi); float pad = float(6 * k);
+  gRows.clear(); gTabs.clear(); MONITORINFO mi{}; mi.cbSize = sizeof mi; GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mi); float pad = float(6 * k);
   int W, H; std::unique_ptr<Canvas> c;
   if (u.modeTip && !u.v.candOpen && u.v.preedit.empty()) {
     std::wstring t = u.v.chinese ? L"中" : L"英"; W = H = int(fs * 1.9f); c.reset(new Canvas(W, H)); SolidBrush b(bg), tb(u.v.chinese ? fg : Color(255, 60, 120, 220)); Pen p(line, 1); GraphicsPath gp; rounded(gp, 1.f, 1.f, float(W - 3), float(H - 3), float(6 * k)); c->gr->FillPath(&b, &gp); c->gr->DrawPath(&p, &gp); SizeF z = measure(t, f); c->gr->DrawString(t.c_str(), 1, &f, PointF((W - z.Width) / 2, (H - z.Height) / 2), StringFormat::GenericTypographic(), &tb);
+  } else if (u.v.symCat >= 0) {                      // 全頁符號表
+    const std::u16string& txt = ss::symText(u.v.symCat); const std::vector<ss::SymRow> rows = ss::symRows(u.v.symCat); const auto& cats = ss::symCats(); const StringFormat* tf = StringFormat::GenericTypographic();
+    const float cell = fs * 1.62f, rowH = fs * 1.62f, labW = measure(L"單位數學", sf).Width + pad * 1.6f, tabH = fs * 1.55f; Font bf(ff, fs * 0.78f, FontStyleRegular, UnitPixel);
+    std::vector<std::wstring> tab; float tw = 0; for (size_t i = 0; i < cats.size(); i++) { tab.push_back(std::to_wstring(i + 1) + L" " + U2W(cats[i].name)); tw += measure(tab.back(), bf).Width + pad * 2.4f; }
+    const std::wstring tip = L"1～9 換分類　←→↑↓ 選　Enter 輸入　Shift＋Enter 連續輸入　Esc 關閉"; W = int(max(max(labW + cell * ss::SYM_COLS, tw), measure(tip, sf).Width) + pad * 2) + 2; H = int(tabH + rowH * float(rows.size()) + fs * 1.2f + pad * 1.6f);
+    c.reset(new Canvas(W, H)); SolidBrush b(bg), tb(fg), sb(sub), hb(sel); Pen p(line, 1); GraphicsPath gp; rounded(gp, 1.f, 1.f, float(W - 3), float(H - 3), float(7 * k)); c->gr->FillPath(&b, &gp); c->gr->DrawPath(&p, &gp);
+    float x = pad; for (size_t i = 0; i < tab.size(); i++) { const SizeF z = measure(tab[i], bf); const float w = z.Width + pad * 2.f; if (int(i) == u.v.symCat) { GraphicsPath q; rounded(q, x, pad * 0.6f, w, tabH - pad * 0.7f, float(4 * k)); c->gr->FillPath(&hb, &q); } c->gr->DrawString(tab[i].c_str(), int(tab[i].size()), &bf, PointF(x + pad, (tabH - z.Height) / 2 + pad * 0.2f), tf, int(i) == u.v.symCat ? &tb : &sb); gTabs.push_back({LONG(x), 0, LONG(x + w), LONG(tabH)}); x += w + pad * 0.4f; }
+    c->gr->DrawLine(&p, pad, tabH + pad * 0.2f, float(W) - pad, tabH + pad * 0.2f);
+    for (size_t r = 0; r < rows.size(); r++) {
+      const float y = tabH + pad * 0.6f + rowH * float(r); const std::wstring lb = U2W(rows[r].label); if (!lb.empty()) c->gr->DrawString(lb.c_str(), int(lb.size()), &sf, PointF(pad, y + (rowH - measure(lb, sf).Height) / 2), tf, &sb);
+      for (int q = 0; q < rows[r].count; q++) { const int i = rows[r].start + q; const float cx = pad + labW + cell * float(q); if (i == u.v.symSel) { GraphicsPath g2; rounded(g2, cx + 1, y + 1, cell - 2, rowH - 2, float(4 * k)); c->gr->FillPath(&hb, &g2); } const wchar_t t[2] = {wchar_t(txt[size_t(i)]), 0}; const SizeF z = measure(t, f); c->gr->DrawString(t, 1, &f, PointF(cx + (cell - z.Width) / 2, y + (rowH - z.Height) / 2), tf, &tb); gRows.push_back({LONG(cx), LONG(y), LONG(cx + cell), LONG(y + rowH)}); }
+    }
+    c->gr->DrawString(tip.c_str(), int(tip.size()), &sf, PointF(pad, float(H) - fs * 1.15f), tf, &sb);
+  } else if (u.v.candOpen && u.v.candRows) {          // 全頁選字：由上而下、再往右；數字鍵選目前這一欄
+    const StringFormat* tf = StringFormat::GenericTypographic(); const float rowH = fs * 1.62f, numW = fs * 1.05f, gap = pad * 1.7f; const int R = u.v.candRows; std::vector<std::wstring> it; std::vector<float> cw; for (size_t i = 0; i < u.v.cands.size(); i++) { it.push_back(U2W(u.v.cands[i])); if (i % size_t(R) == 0) cw.push_back(0); cw.back() = max(cw.back(), measure(it.back(), f).Width); }
+    const int col = u.v.candSel / R; wchar_t ft[96]; swprintf(ft, 96, L"共 %d 個", u.v.candTotal); std::wstring tip = ft; if (u.v.candPages > 1) { swprintf(ft, 96, L"　第 %d/%d 頁（PgDn）", u.v.candPage + 1, u.v.candPages); tip += ft; } tip += L"　←→↑↓ 選　Enter 確定";
+    float w = pad; for (float q : cw) w += q + gap; w += numW; W = int(max(w + pad, measure(tip, sf).Width + pad * 2)) + 2; H = int(rowH * float(min(R, int(it.size()))) + fs * 1.2f + pad); c.reset(new Canvas(W, H)); SolidBrush b(bg), tb(fg), sb(sub), hb(sel); Pen p(line, 1); GraphicsPath gp; rounded(gp, 1.f, 1.f, float(W - 3), float(H - 3), float(7 * k)); c->gr->FillPath(&b, &gp); c->gr->DrawPath(&p, &gp);
+    float x = pad; for (int q = 0; q < int(cw.size()); q++) {
+      const bool on = q == col; const float full = cw[size_t(q)] + gap + (on ? numW : 0);
+      for (int r = 0; r < R && q * R + r < int(it.size()); r++) {
+        const int i = q * R + r; const float y = pad / 2 + rowH * float(r); if (i == u.v.candSel) { GraphicsPath g2; rounded(g2, x, y, full - pad * 0.3f, rowH - 1, float(4 * k)); c->gr->FillPath(&hb, &g2); }
+        if (on) { wchar_t n[4]; swprintf(n, 4, L"%d", r + 1); c->gr->DrawString(n, -1, &sf, PointF(x + pad * 0.6f, y + (rowH - measure(n, sf).Height) / 2), tf, &sb); }
+        c->gr->DrawString(it[size_t(i)].c_str(), int(it[size_t(i)].size()), &f, PointF(x + pad * 0.7f + (on ? numW : 0), y + (rowH - measure(it[size_t(i)], f).Height) / 2), tf, &tb); gRows.push_back({LONG(x), LONG(y), LONG(x + full), LONG(y + rowH)});
+      }
+      x += full;
+    }
+    c->gr->DrawString(tip.c_str(), int(tip.size()), &sf, PointF(pad, float(H) - fs * 1.12f), tf, &sb);
   } else if (u.v.candOpen) {
     float rowH = fs * 1.62f, numW = fs * 1.05f, mw = 0; std::vector<std::wstring> it; for (auto& s : u.v.cands) { it.push_back(U2W(s)); mw = max(mw, measure(it.back(), f).Width); }
-    wchar_t ft[64]; swprintf(ft, 64, L"%d/%d", u.v.candPage + 1, max(1, u.v.candPages)); std::wstring tip = std::wstring(ft) + L"　←→換字 ↑↓選"; float fw = measure(tip, sf).Width;
+    wchar_t ft[64]; swprintf(ft, 64, L"%d/%d", u.v.candPage + 1, max(1, u.v.candPages)); std::wstring tip = std::wstring(ft) + (u.v.candPages > 1 ? L"　→ 全部" : L"　↑↓ 選"); float fw = measure(tip, sf).Width;
     W = int(max(mw + numW + pad * 3, fw + pad * 2) + 2); H = int(rowH * float(it.size()) + fs * 1.2f + pad); c.reset(new Canvas(W, H)); SolidBrush b(bg), tb(fg), sb(sub), hb(sel); Pen p(line, 1); GraphicsPath gp; rounded(gp, 1.f, 1.f, float(W - 3), float(H - 3), float(7 * k)); c->gr->FillPath(&b, &gp); c->gr->DrawPath(&p, &gp);
     for (size_t i = 0; i < it.size(); i++) { float y = pad / 2 + rowH * float(i); if (int(i) == u.v.candSel) { GraphicsPath q; rounded(q, pad / 2, y, float(W) - pad, rowH - 1, float(4 * k)); c->gr->FillPath(&hb, &q); } wchar_t n[4]; swprintf(n, 4, L"%d", int(i + 1)); SizeF z = measure(it[i], f), nz = measure(n, sf); c->gr->DrawString(n, -1, &sf, PointF(pad, y + (rowH - nz.Height) / 2), StringFormat::GenericTypographic(), &sb); c->gr->DrawString(it[i].c_str(), int(it[i].size()), &f, PointF(pad + numW, y + (rowH - z.Height) / 2), StringFormat::GenericTypographic(), &tb); RECT r{0, LONG(y), W, LONG(y + rowH)}; gRows.push_back(r); }
-    c->gr->DrawString(tip.c_str(), int(tip.size()), &sf, PointF(pad, float(H) - fs * 1.12f), StringFormat::GenericTypographic(), &sb);
+    c->gr->DrawString(tip.c_str(), int(tip.size()), &sf, PointF(pad, float(H) - fs * 1.12f), StringFormat::GenericTypographic(), &sb); if (u.v.candPages > 1) gTabs.push_back({0, LONG(float(H) - fs * 1.2f), W, H});
   } else {
     std::vector<std::wstring> it; for (auto& s : u.v.hints) it.push_back(U2W(s)); std::wstring lead = L"↓"; float x = pad + measure(lead, sf).Width + pad, tw = x; Font hf(ff, fs * 0.86f, FontStyleRegular, UnitPixel); for (auto& s : it) tw += measure(s, hf).Width + pad * 1.6f;
     W = int(tw + pad * 0.4f); H = int(fs * 1.55f); c.reset(new Canvas(W, H)); SolidBrush b(bg), tb(fg), sb(sub); Pen p(line, 1); GraphicsPath gp; rounded(gp, 1.f, 1.f, float(W - 3), float(H - 3), float(6 * k)); c->gr->FillPath(&b, &gp); c->gr->DrawPath(&p, &gp); SizeF lz = measure(lead, sf); c->gr->DrawString(lead.c_str(), 1, &sf, PointF(pad, (H - lz.Height) / 2), StringFormat::GenericTypographic(), &sb);

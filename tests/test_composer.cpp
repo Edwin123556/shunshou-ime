@@ -79,7 +79,7 @@ int main(int argc, char** argv) {
   { Rig r(m, &um, &cfg);                      // 中英切換：組字中英文併入
     r.zy(u"ㄨㄛˇㄉㄜ˙"); r.s.toggleMode(&r.out); r.key('N', 'n'); r.key('A', 'a'); r.key('S', 's'); r.s.toggleMode(&r.out); r.zy(u"ㄏㄨㄞˋㄌㄜ˙"); CHECK(r.pre() == "我的nas壞了", "%s", r.pre().c_str()); r.key(VK_RETURN_); r.take();
     r.s.toggleMode(&r.out); CHECK(!r.key('A', 'a'), "英文模式放行"); r.s.toggleMode(&r.out); }
-  { Rig r(m, &um, &cfg); r.key(0, '`'); CHECK(r.s.view().candOpen, "符號表"); r.key(0, '1'); CHECK(r.pre() == "…", "%s", r.pre().c_str()); r.key(VK_RETURN_); }
+  { Rig r(m, &um, &cfg); r.key(0, '`'); CHECK(r.s.view().candOpen && r.s.view().symCat == 0, "符號表"); r.key(0, '2'); CHECK(r.s.view().symCat == 1, "換分類"); r.key(VK_RETURN_); CHECK(!r.s.view().candOpen && r.out == u"，", "沒在組字：直接送出 %s", U(r.out).c_str()); }
   { Rig r(m, &um, &cfg);                      // 長文自動送出前段
     for (int i = 0; i < 14; i++) { r.zy(u"ㄨㄛˇㄇㄣ˙ㄑㄩˋㄔ ㄈㄢˋ"); r.ch('<'); } CHECK(!r.out.empty(), "應自動送出"); CHECK(r.s.view().preedit.size() < 60, "長度 %zu", r.s.view().preedit.size()); r.key(VK_RETURN_); std::u16string e; for (int i = 0; i < 14; i++) e += u"我們去吃飯，"; CHECK(r.out == e, "內容不可遺失 %s", U(r.out).c_str()); }
   { Rig r(m, &um, &cfg); struct { const char16_t* k; const char* want; } t[] = {      // 不照順序打

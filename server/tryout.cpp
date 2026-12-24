@@ -59,6 +59,7 @@ static bool keyDown(HWND h, UINT vk) {
   if (gText.size() > 4000) gText.erase(0, gText.size() - 3000);
   InvalidateRect(h, nullptr, FALSE); return true;
 }
+void tryoutInsert(const std::wstring& t) { if (!gWin || t.empty()) return; gText += t; InvalidateRect(gWin, nullptr, FALSE); }
 // 英文修正：試打視窗的最後一行（沒有選取功能）
 HWND tryoutWindow() { return gWin; }
 std::wstring tryoutLine(RECT* at) { std::lock_guard<std::recursive_mutex> l(g.mx); if (gC && at) *at = gC->caret; const size_t p = gText.rfind(L'\n'); return p == std::wstring::npos ? gText : gText.substr(p + 1); }

@@ -19,7 +19,7 @@ static const GUID GUID_ShunShouProfile = {0xb1f0a9c3, 0x52e8, 0x4d0b, {0x8c, 0x4
 
 enum { SC_HELLO = 1, SC_TEST = 2, SC_KEY = 3, SC_TOGGLE = 4, SC_FOCUS = 5, SC_CARET = 6, SC_BEFORE = 7, SC_POLL = 8, SC_FLUSH = 9, SC_TERMINATED = 10, SC_HIDE = 11 };
 enum { KF_SHIFT = 1, KF_CTRL = 2, KF_ALT = 4, KF_CAPS = 8, KF_NUMPAD = 16 };
-enum { RF_EATEN = 1, RF_CHINESE = 2, RF_POLL = 4, RF_COMPOSING = 8, RF_CHANGED = 16 };
+enum { RF_EATEN = 1, RF_CHINESE = 2, RF_POLL = 4, RF_COMPOSING = 8, RF_CHANGED = 16, RF_PANEL = 32 };      // RF_PANEL：選字窗或符號表開著
 
 #pragma pack(push, 4)
 struct SsReq {

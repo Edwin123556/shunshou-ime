@@ -3,7 +3,7 @@ Unicode true
 !include x64.nsh
 !include WinVer.nsh
 !include LogicLib.nsh
-!define VER "0.4.1"
+!define VER "0.4.2"
 !ifndef KB
   !define KB 121000
 !endif
@@ -15,7 +15,7 @@ RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 SetCompressorDictSize 64
 BrandingText "順手注音 ${VER}"
-VIProductVersion "0.4.1.0"
+VIProductVersion "0.4.2.0"
 VIAddVersionKey /LANG=1028 "ProductName" "順手注音"
 VIAddVersionKey /LANG=1028 "FileDescription" "順手注音輸入法 安裝程式"
 VIAddVersionKey /LANG=1028 "FileVersion" "${VER}"

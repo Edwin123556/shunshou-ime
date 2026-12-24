@@ -1,4 +1,4 @@
-順手注音 0.4.1　授權與資料來源
+順手注音 0.4.2　授權與資料來源
 
 選字詞庫（model.dat）由下列公開資料統計而成，檔案內只有詞、讀音與機率，不含原文：
 ・小麥注音 McBopomofo 詞庫（MIT License, Mengjuei Hsieh et al.）
